@@ -38,7 +38,10 @@ jobs:
           $baseline = (Get-Content vcpkg.json -Raw | ConvertFrom-Json).'builtin-baseline'
           "baseline=$baseline" >> $env:GITHUB_OUTPUT
 
-      - name: Check source contains no capture files
+      - name: Test private-data protections
+        run: python tests/source_data_policy_tests.py
+
+      - name: Check public source data policy
         run: python scripts/check-source-data.py
 
       - name: Check out pinned vcpkg

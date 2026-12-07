@@ -9,9 +9,33 @@
 /docs/references/local/
 /tmp/
 /.tools/
+__pycache__/
+*.py[cod]
+
+# New Markdown is private by default. Public documentation is explicitly listed.
+*.md
+*.MD
+!/README.md
+!/CHANGELOG.md
+!/callback.md
+!/decoder.md
+!/development.md
+!/endpoint-license.md
+!/reader-dll-framework.md
+!/veritape-reader.md
+!/docs/references/README.md
+!/templates/callback/README.md
+!/third_party/README.md
+!/third_party/lto-cm-analyzer/README.md
+!/third_party/lto-cm-analyzer-errolt/README.md
+private/
+vendor-relationships/
+vendor-correspondence/
+invitations/
 
 # Local reader captures, generated reports and scan-bearing development notes.
 /handover.md
+/mptapes.md
 /docs/images/*
 !/docs/images/lto-squiz.png
 !/docs/images/acr122u-reader-example.png
@@ -22,6 +46,7 @@ scan-data/
 reports/
 *.bin
 *.eml
+*.ltocm
 *.dump
 *.raw
 *.hex
