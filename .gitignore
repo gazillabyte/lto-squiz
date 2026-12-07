@@ -14,6 +14,7 @@
 /handover.md
 /docs/images/*
 !/docs/images/lto-squiz.png
+!/docs/images/acr122u-reader-example.png
 scans/
 captures/
 test-scans/

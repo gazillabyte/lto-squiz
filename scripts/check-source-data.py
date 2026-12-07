@@ -16,8 +16,11 @@ LOCAL_DIRS = {
     "build", "dist", "tmp", ".tools", "scans", "captures",
     "test-scans", "scan-data", "reports",
 }
-APPROVED_SCREENSHOT = "docs/images/lto-squiz.png"  # Explicitly approved for publication.
-ASSETS = {"assets/LTFS-badge.bmp", "assets/LTO-Squiz.ico", "assets/LTO-Squiz.png", APPROVED_SCREENSHOT}
+APPROVED_IMAGES = {  # Explicitly supplied/approved for README publication.
+    "docs/images/lto-squiz.png",
+    "docs/images/acr122u-reader-example.png",
+}
+ASSETS = {"assets/LTFS-badge.bmp", "assets/LTO-Squiz.ico", "assets/LTO-Squiz.png"} | APPROVED_IMAGES
 
 
 def main():
@@ -32,7 +35,7 @@ def main():
         forbidden = (
             bool(lowered & LOCAL_DIRS)
             or name == "handover.md"
-            or (name.startswith("docs/images/") and name != APPROVED_SCREENSHOT)
+            or (name.startswith("docs/images/") and name not in APPROVED_IMAGES)
             or name.startswith("docs/references/local/")
             or path.suffix.lower() in DATA_SUFFIXES
             or (path.suffix.lower() == ".json" and name not in JSON_CONFIGS)
