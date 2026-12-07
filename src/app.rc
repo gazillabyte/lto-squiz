@@ -1,0 +1,258 @@
+// Copyright (c) 2026 GazillaByte. SPDX-License-Identifier: MIT
+#include <windows.h>
+#include "app_resources.h"
+LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_US
+IDI_LTO_SQUIZ ICON "LTO-Squiz.ico"
+IDB_LTFS_BADGE BITMAP "LTFS-badge.bmp"
+
+IDD_CONNECTION DIALOGEX 0, 0, 280, 152
+STYLE DS_SETFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "LTO Squiz - Connection settings"
+FONT 9, "Segoe UI"
+BEGIN
+ CONTROL "", IDC_CONNECTION_GRID, "Static", SS_BLACKFRAME, 7, 7, 266, 92
+ LTEXT "Leave the URL blank to save JSON locally. All connection values are stored in Windows Credential Manager.", IDC_CONNECTION_FOOTER, 7, 106, 266, 20
+ DEFPUSHBUTTON "Save", IDOK, 167, 133, 50, 12
+ PUSHBUTTON "Cancel", IDCANCEL, 223, 133, 50, 12
+END
+
+IDD_JSON_REPORT DIALOGEX 0, 0, 275, 280
+STYLE DS_SETFONT | WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_THICKFRAME
+EXSTYLE WS_EX_APPWINDOW
+MENU IDR_SCAN_MENU
+CAPTION "LTO Squiz"
+FONT 9, "Segoe UI"
+BEGIN
+ PUSHBUTTON "Close", IDCANCEL, 218, 261, 50, 12
+END
+
+1 VERSIONINFO
+FILEVERSION 1,0,1,0
+PRODUCTVERSION 1,0,1,0
+FILETYPE VFT_APP
+BEGIN
+ BLOCK "StringFileInfo"
+ BEGIN
+  BLOCK "040904B0"
+  BEGIN
+   VALUE "CompanyName", "GazillaByte\0"
+   VALUE "FileDescription", "LTO Squiz RFID reader discovery\0"
+   VALUE "FileVersion", "1.0.1\0"
+   VALUE "LegalCopyright", "Copyright (c) 2026 GazillaByte\0"
+   VALUE "ProductName", "LTO Squiz\0"
+   VALUE "ProductVersion", "1.0.1\0"
+  END
+ END
+ BLOCK "VarFileInfo"
+ BEGIN
+  VALUE "Translation", 0x409, 1200
+ END
+END
+
+IDD_ABOUT DIALOGEX 0, 0, 280, 146
+STYLE DS_SETFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "LTO Squiz - About"
+FONT 9, "Segoe UI"
+BEGIN
+ PUSHBUTTON "Close", IDCANCEL, 223, 127, 50, 12
+END
+
+// Translate this string table in additional language resources. Keys stay unchanged.
+STRINGTABLE
+BEGIN
+ IDS_MOUNT_NUMBER "Mount[%s]"
+ IDS_MOUNT_LATEST "Mount[latest]"
+ IDS_MOUNT_PREVIOUS "Mount[-%u]"
+ IDS_MOUNT_DESCRIPTION "Recorded drive usage snapshot. Mount number is the tape usage count minus the history position; relative labels are used when that number is unavailable."
+ IDS_CLOSE "Close"
+ IDS_SAVE "Save"
+ IDS_CANCEL "Cancel"
+ IDS_CONNECTION_FOOTER "Leave the URL blank to save JSON locally. All connection values are stored in Windows Credential Manager."
+ IDS_DIALOG_INIT_ERROR "The connection dialog could not be initialized."
+ IDS_SCAN_TITLE "LTO Squiz"
+ IDS_CM_TITLE "LTO Squiz [%s]"
+ IDS_ABOUT_TITLE "LTO Squiz - About"
+ IDS_CONNECTION_TITLE "LTO Squiz - Connection settings"
+ IDS_ENDPOINT_LABEL "Endpoint URL"
+ IDS_ENDPOINT_HELP "HTTPS URL receiving the cartridge JSON. Leave blank to save locally without uploading."
+ IDS_USER_LABEL "User ID"
+ IDS_USER_HELP "Upload account user ID. Stored with the URL and password in Windows Credential Manager."
+ IDS_PASSWORD_LABEL "Password"
+ IDS_PASSWORD_HELP "Password for the upload endpoint. Stored with the URL and user ID in Windows Credential Manager."
+ IDS_CONNECTION_LOAD_ERROR "Windows could not load the saved connection. Cancel to keep it unchanged, or enter new settings."
+
+ IDS_FIELD_UNKNOWN "Additional data recorded in the scan report."
+ IDS_FIELD_ITEM "An item in this collection."
+ 3000 "Creator"
+ 3001 "Application that created this scan report."
+ 3002 "Schema Version"
+ 3003 "Version of the JSON report format."
+ 3004 "Event ID"
+ 3005 "Unique identifier for this scan event."
+ 3006 "Captured At"
+ 3007 "Time the scan was captured, in UTC."
+ 3008 "Reader"
+ 3009 "Reader used to capture the cartridge memory."
+ 3010 "Tape"
+ 3011 "Identification and properties of the scanned tape."
+ 3012 "Manufacturer"
+ 3013 "Manufacturer recorded in this tape or drive record."
+ 3014 "Serial"
+ 3015 "Serial number recorded by the tape manufacturer."
+ 3016 "LTO Generation"
+ 3017 "Generation of the LTO cartridge."
+ 3018 "Manufactured At"
+ 3019 "Tape manufacturing date in YYYYMMDD format."
+ 3020 "Usage Count"
+ 3021 "Thread count recorded in cartridge status."
+ 3022 "CM"
+ 3023 "Cartridge memory chip identification and capacity."
+ 3024 "Chip ID"
+ 3025 "Unique identifier of the cartridge memory chip."
+ 3026 "Type"
+ 3027 "CM chip protocol type, not the LTO generation."
+ 3028 "Byte Count"
+ 3029 "Number of cartridge memory bytes captured."
+ 3030 "Nominal Capacity (Bytes)"
+ 3031 "Nominal memory chip capacity in bytes."
+ 3032 "Usage Count Source"
+ 3033 "CM field used to obtain the usage count."
+ 3034 "Usage"
+ 3035 "Usage snapshots recorded by drives in cartridge memory."
+ 3036 "Page Version"
+ 3037 "Version of the decoded CM usage page layout."
+ 3038 "Drive"
+ 3039 "Drive identification recorded in cartridge memory."
+ 3040 "ID"
+ 3041 "Drive identifier recorded in CM; not guaranteed to be a serial number."
+ 3042 "Stats"
+ 3043 "Counters recorded in this drive usage snapshot."
+ 3044 "Suspended Writes at Append"
+ 3045 "Suspended writes recorded at append."
+ 3046 "Thread Count"
+ 3047 "Tape threading operations recorded in this snapshot."
+ 3048 "Data Sets Written"
+ 3049 "Number of data sets written, not a byte count."
+ 3050 "Data Sets Read"
+ 3051 "Number of data sets read, not a byte count."
+ 3052 "Write Retries"
+ 3053 "Write retry counter recorded by the drive."
+ 3054 "Read Retries"
+ 3055 "Read retry counter recorded by the drive."
+ 3056 "Unrecovered Write Errors"
+ 3057 "Write errors not recovered by the drive."
+ 3058 "Unrecovered Read Errors"
+ 3059 "Read errors not recovered by the drive."
+ 3060 "Suspended Writes"
+ 3061 "Suspended write counter recorded by the drive."
+ 3062 "Fatal Suspended Writes"
+ 3063 "Fatal suspended write counter recorded by the drive."
+ 3064 "Media"
+ 3065 "Additional information about the tape medium."
+ 3066 "Servo Writer Manufacturer"
+ 3067 "Manufacturer recorded for the servo writer."
+ 3068 "Initializing Manufacturer"
+ 3069 "Manufacturer of the drive that initialized the cartridge."
+ 3070 "Initializing ID"
+ 3071 "Identifier of the drive that initialized the cartridge."
+ 3072 "Health"
+ 3073 "Health and unload status recorded in CM."
+ 3074 "TapeAlert Flags (Hex)"
+ 3075 "Raw TapeAlert flags in hexadecimal."
+ 3076 "TapeAlert Flags"
+ 3077 "Active TapeAlert flag numbers."
+ 3078 "Unload Status Code"
+ 3079 "Numeric cartridge unload status."
+ 3080 "Unload Status"
+ 3081 "Decoded cartridge unload status."
+ 3082 "Barcode"
+ 3083 "Barcode information obtained from MAM attributes."
+ 3084 "Value"
+ 3085 "Value recorded for this field."
+ 3086 "Source"
+ 3087 "Source used to obtain this value."
+ 3088 "LTFS"
+ 3089 "LTFS information from available MAM attributes."
+ 3090 "Is LTFS"
+ 3091 "Whether the application-name attribute identifies LTFS; does not verify the tape index."
+ 3092 "Eligible"
+ 3093 "Whether the LTO generation supports LTFS."
+ 3094 "Evidence"
+ 3095 "Evidence used for LTFS identification."
+ 3096 "Application Vendor"
+ 3097 "Vendor of the application that formatted the tape."
+ 3098 "Application Name"
+ 3099 "Application name recorded in MAM."
+ 3100 "Application Version"
+ 3101 "Application version recorded in MAM."
+ 3102 "Application Format Version"
+ 3103 "Format version recorded by the application."
+ 3104 "User Medium Text Label"
+ 3105 "User label decoded from MAM."
+ 3106 "Volume Change Reference"
+ 3107 "Volume change reference recorded in MAM."
+ 3108 "Volume Coherency Information"
+ 3109 "Coherency information recorded in MAM."
+ 3110 "Volume UUID"
+ 3111 "Unique identifier of the tape volume."
+ 3112 "Media Pool UUID"
+ 3113 "Unique identifier of the media pool."
+ 3114 "Volume Lock State"
+ 3115 "LTFS volume lock state recorded in MAM."
+ 3116 "Code"
+ 3117 "Numeric code recorded for this field."
+ 3118 "Meaning"
+ 3119 "Decoded meaning of the recorded code."
+ 3120 "Hex"
+ 3121 "Recorded bytes in hexadecimal."
+ 3122 "Reliable"
+ 3123 "Whether this value is usable as a change reference."
+ 3124 "MAM"
+ 3125 "Medium Auxiliary Memory attributes supplied to the decoder."
+ 3126 "Format"
+ 3127 "MAM attribute format code."
+ 3128 "Raw Hex"
+ 3129 "Raw attribute bytes in hexadecimal."
+ 3130 "Name"
+ 3131 "Application name."
+ 3132 "Copyright"
+ 3133 "Copyright holder of this application."
+ 3134 "Build Date"
+ 3135 "Date and time this application component was compiled, in build-machine local time."
+ 3136 "GitHub Source"
+ 3137 "URL of the source code repository."
+END
+
+IDR_SCAN_MENU MENU
+BEGIN
+ POPUP "&View"
+ BEGIN
+  MENUITEM "&Detach current tab", ID_SCAN_DETACH
+ END
+ POPUP "&Help"
+ BEGIN
+  MENUITEM "&About...", ID_HELP_ABOUT
+ END
+END
+
+#ifndef APSTUDIO_INVOKED
+// Standard MFC strings and images required by tab scrolling and document menus.
+#include "afxres.rc"
+#include "afxribbon.rc"
+#endif
+
+STRINGTABLE
+BEGIN
+ 3140 "VCR (Hex)"
+ 3141 "Volume change reference bytes from the LTFS coherency record."
+ 3142 "Index Generation"
+ 3143 "LTFS index generation recorded in the coherency information."
+ 3144 "Index Block"
+ 3145 "Tape block containing the referenced LTFS index."
+ 3146 "Application-Specific Data (Hex)"
+ 3147 "Application-specific bytes in the LTFS coherency record."
+ 3148 "LTFS Volume UUID"
+ 3149 "Volume UUID embedded in the LTFS coherency record."
+ 3150 "ACSI Version"
+ 3151 "Version of the LTFS application client-specific coherency information."
+END

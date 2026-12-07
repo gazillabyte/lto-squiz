@@ -1,0 +1,23 @@
+{
+  "solution": {
+    "path": "build\\vcpkg\\lto_squiz.sln",
+    "projects": [
+      "lto-squiz.vcxproj",
+      "lto-squiz-reader-worker.vcxproj",
+      "lto-squiz-callback.vcxproj",
+      "callback-dispatcher.vcxproj",
+      "json-grid.vcxproj",
+      "lto-squiz-kmoon.vcxproj",
+      "reader-framework.vcxproj",
+      "reader-connection.vcxproj",
+      "cm-protocol.vcxproj",
+      "cm-decode.vcxproj",
+      "discovery.vcxproj",
+      "logging.vcxproj",
+      "app-service.vcxproj",
+      "reader-pcsc.vcxproj",
+      "veritape-protocol.vcxproj",
+      "lto-squiz-veritape.vcxproj"
+    ]
+  }
+}

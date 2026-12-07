@@ -1,0 +1,35 @@
+# CM decoder
+
+Copyright (c) 2026 GazillaByte. Native layout adaptation includes MIT-licensed LTO-CM-Analyzer work, Copyright (c) 2019 Kevin, and errolt's usage-layout changes. See [third_party/README.md](third_party/README.md) and the preserved licenses.
+
+`CmDecoder` is a separate stateless C++ class declared in `src/cm_decode.h`, implemented by `src/cm_decode.cpp` and `src/cm_pages.cpp`. It is linked into the executable only. Reader DLLs return raw memory and identity; they do not interpret fields or create JSON.
+
+`create_json(memory, capture, attributes)` returns the complete UTF-8 JSON document. It validates the expected chip identity/type, includes `"creator": "LTO Squiz"`, schema version, capture metadata, and available decoded fields. All report keys are lowercase and `tape.cm.type` is a number (1, 2, or 3). `CmCapture` supplies the reader name, event UUID, UTC capture timestamp, and expected RF identity. The app creates that metadata and handles local file persistence/upload; report construction belongs to the decoder. Missing capture metadata, incomplete memory, unsupported chip types, and invalid serial check bytes are rejected.
+
+`decode()` exposes decoded sections for inspection/tests. `parse_mam_attributes()` handles normalized SCSI attribute responses and `decode_ltfs()` interprets supplied attributes. These do not equate a SCSI attribute identifier with a physical NFC address.
+
+## Supported layouts
+
+| Page | Versions / bytes | Decoded fields |
+| --- | --- | --- |
+| Cartridge manufacturer `0x001` | 0, 1, 2 / 64 | Root-level manufacturer string, cartridge serial, valid manufacture date, and generation from the internal cartridge-type bitmap. |
+| Media manufacturer `0x002` | 0, 1 / 64 | Printable servowriter/manufacturer identity. |
+| Initialisation `0x101` | 0 / 64 | Initializing drive manufacturer and ID. |
+| Cartridge status `0x105` | 0, 2 / 32 | Thread/usage count, TapeAlert bits, unload status. Newer version-2 prefixes require agreement with the checked slot-0 usage snapshot. |
+| Cartridge status `0x105` | 4 / 96 | Thread count only, requiring agreement with the checked slot-0 usage snapshot. Other modern status fields remain omitted pending layout verification. |
+| Usage `0x108`â€“`0x10B` | 0 / 64 | Drive identity, thread count, data-set counters, retries, unrecovered errors, suspended-write counters. |
+| Usage `0x108`â€“`0x10B` | 2 / 96 | Updated 16-byte drive ID and shifted counters from the newer upstream layout. |
+
+Usage entries are snapshots, not independent increments to sum together. Data-set counts are not byte counts. 64-bit counters are decimal strings so JSON consumers do not lose precision. Zero counts are retained. `tape.cm.usagecountsource` distinguishes a raw status thread count from a supplied normalized MAM load count.
+
+Each `usage` item holds a `drive` object (`id`, `manufacturer`), its page version, and a `stats` object containing that snapshot's counters. Internal slot indices are not emitted. Checked snapshots are sorted by descending recorded thread count because their physical pages form a ring buffer. The newest checked count corroborates the current status page, regardless of physical slot. Zero-thread slots without a drive ID are omitted as unused. Display mount numbers use each snapshot's recorded count, with tape-count-minus-index only as a fallback for reports without per-snapshot counts.
+
+Both the page table and individual pages must pass their four Reed-Solomon check bytes. The parser enforces ordered bounded pointers, unique page IDs, matching descriptor/header versions, and lengths. For the observed unprotected-table form, one leading zero-version PAD descriptor precedes the actual checked table. Unknown page versions, unsupported fields, and failed check bytes are omitted; they are not decoded with a guessed older layout.
+
+The complete raw image remains in memory for decoding but `rawmemoryhex` is not serialized. JSON omits unknown/null/empty fields and sections, and does not expose a raw `mam` section. LTFS is included only for a known LTO-5+ generation with verified LTFS MAM evidence. The decoder now supports the observed, checked version-1 application-specific page 0x0200 with the MAM002 signature. Its bounded big-endian ID/length records supply supported MAM attributes; a checked 0x0FFF/zero terminator is required. Unknown signatures/versions, bad checksums, duplicate common attributes and malformed lengths are rejected. Nonzero descriptor high flags are skipped rather than merged into common attributes, so additional partition-specific VCI records remain undecoded. Other physical MAM layouts remain unsupported. The NFC mapping is based on the complete local cartridge capture, not an assumption that SCSI attribute IDs are byte offsets. An ASCII medium label can be decoded without a localization attribute; non-ASCII labels still require the supported UTF-8 indicator.
+
+## Verification
+
+Synthetic golden blocks cover legacy/modern layouts, a counter above JavaScript's exact integer range, malformed tables, page corruption, unsupported versions with valid checksums, expected-chip validation, capture metadata, and full UTF-8 JSON construction. Check bytes were generated separately by polynomial division rather than by the production checksum function.
+
+Hardware captures remain local and are never committed. Synthetic MAM002 pages cover positive LTFS, non-LTFS application names, flagged VCI duplicates, unsupported signatures, overrun lengths, missing terminators, duplicate attributes, checksum corruption and unused history slots.

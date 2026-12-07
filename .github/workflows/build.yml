@@ -1,0 +1,99 @@
+# Copyright (c) 2026 GazillaByte. SPDX-License-Identifier: MIT
+name: Windows build
+
+on:
+  push:
+    branches: ['**']
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-build-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Read version and check release tag
+        id: version
+        run: |
+          $version = (Get-Content vcpkg.json -Raw | ConvertFrom-Json).'version-semver'
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -ne "v$version") {
+            throw "Release tag must match source version v$version"
+          }
+          "version=$version" >> $env:GITHUB_OUTPUT
+          $baseline = (Get-Content vcpkg.json -Raw | ConvertFrom-Json).'builtin-baseline'
+          "baseline=$baseline" >> $env:GITHUB_OUTPUT
+
+      - name: Check source contains no capture files
+        run: python scripts/check-source-data.py
+
+      - name: Check out pinned vcpkg
+        uses: actions/checkout@v6
+        with:
+          repository: microsoft/vcpkg
+          ref: ${{ steps.version.outputs.baseline }}
+          path: .tools/vcpkg
+          persist-credentials: false
+
+      - name: Bootstrap vcpkg
+        run: |
+          & ./.tools/vcpkg/bootstrap-vcpkg.bat -disableMetrics
+          if ($LASTEXITCODE -ne 0) { throw 'vcpkg bootstrap failed' }
+          "VCPKG_ROOT=$env:GITHUB_WORKSPACE/.tools/vcpkg" >> $env:GITHUB_ENV
+
+      - name: Configure Visual Studio 2022 x64
+        run: cmake --preset windows-x64
+
+      - name: Build EXEs and DLLs
+        run: cmake --build --preset release --parallel
+
+      - name: Run tests
+        run: ctest --preset release --output-on-failure
+
+      - name: Package portable binaries
+        run: |
+          cmake --install build/vcpkg --config Release --prefix dist/portable
+          if ($LASTEXITCODE -ne 0) { throw 'Portable install failed' }
+          Compress-Archive -Path dist/portable/* -DestinationPath 'dist/lto-squiz-${{ steps.version.outputs.version }}-x64.zip'
+
+      - name: Package unsigned MSIX
+        run: ./scripts/package.ps1
+
+      - name: Generate SHA-256 checksums
+        run: |
+          Get-ChildItem dist -File | Where-Object Extension -In '.zip', '.msix' |
+            Sort-Object Name | ForEach-Object {
+              '{0}  {1}' -f (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant(), $_.Name
+            } | Set-Content dist/SHA256SUMS.txt -Encoding ascii
+
+      - name: Upload binaries and packages
+        uses: actions/upload-artifact@v7
+        with:
+          name: lto-squiz-${{ steps.version.outputs.version }}-windows-x64
+          path: |
+            dist/*.zip
+            dist/*.msix
+            dist/SHA256SUMS.txt
+          if-no-files-found: error
+
+      - name: Upload test diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-diagnostics
+          path: build/vcpkg/Testing/Temporary/
+          if-no-files-found: ignore

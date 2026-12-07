@@ -1,0 +1,6 @@
+; Copyright (c) 2026 GazillaByte. SPDX-License-Identifier: MIT
+; Deliberately lacks the v2 version export, like an old active callback DLL.
+EXPORTS
+    initialize
+    on_cm_scanned
+    shutdown

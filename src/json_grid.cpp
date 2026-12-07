@@ -1,0 +1,73 @@
+// Copyright (c) 2026 GazillaByte. SPDX-License-Identifier: MIT
+#include "json_grid.h"
+#include <nlohmann/json.hpp>
+#include <charconv>
+namespace squiz {
+namespace {
+using Json=nlohmann::ordered_json;
+JsonGridNode node(const std::string& name,const Json& value,const std::string& path) {
+    JsonGridNode result{name,{},"JSON path: "+path+"\nType: "+value.type_name(),{}};
+    if (value.is_object() && !value.empty()) {
+        for (const auto& [key,child]:value.items()) result.children.push_back(node(key,child,path+"["+Json(key).dump()+"]"));
+    } else if (value.is_array() && !value.empty()) {
+        for (size_t i=0;i<value.size();++i) {
+            const auto index="["+std::to_string(i)+"]";
+            result.children.push_back(node(index,value[i],path+index));
+        }
+    } else result.value=value.is_string() ? value.get<std::string>() : value.dump();
+    result.boolean=value.is_boolean();
+    result.numeric=value.is_number() || (value.is_string() &&
+        (name=="usagecount" || name=="datasetswritten" || name=="datasetsread" || name=="indexgeneration" || name=="indexblock"));
+    return result;
+}
+}
+bool json_grid_is_ltfs(const std::vector<JsonGridNode>& nodes) {
+    bool marker=false; unsigned generation=0;
+    for (const auto& section:nodes) {
+        if (section.name=="ltfs") for (const auto& field:section.children)
+            if (field.name=="isltfs" && field.boolean && field.value=="true") marker=true;
+        if (section.name=="tape") for (const auto& field:section.children)
+            if (field.name=="ltogeneration" && field.numeric) {
+                const auto parsed=std::from_chars(field.value.data(),field.value.data()+field.value.size(),generation);
+                if (parsed.ec!=std::errc{} || parsed.ptr!=field.value.data()+field.value.size()) generation=0;
+            }
+    }
+    return marker && generation>=5;
+}
+std::string json_grid_display_value(const JsonGridNode& node) {
+    auto value=node.value;
+    if (!node.numeric || value.empty()) return value;
+    const size_t start=(value[0]=='-' || value[0]=='+')?1:0;
+    const size_t end=value.find_first_of(".eE");
+    const size_t digits=end==std::string::npos?value.size():end;
+    if (digits<=start || value.find_first_not_of("0123456789",start)<digits) return value;
+    for (size_t position=digits;position-start>3;) { position-=3; value.insert(position,","); }
+    return value;
+}
+std::vector<JsonGridNode> json_grid_nodes(const std::string& json) {
+    const auto document=Json::parse(json);
+    std::vector<JsonGridNode> result;
+    if (document.is_object() && !document.empty()) {
+        for (const auto& [key,value]:document.items()) result.push_back(node(key,value,"$["+Json(key).dump()+"]"));
+    } else result.push_back(node("value",document,"$"));
+    if (document.is_object() && document.contains("tape") && document["tape"].is_object() && document["tape"].contains("usagecount")) {
+        const auto& count=document["tape"]["usagecount"];
+        const auto text=count.is_string()?count.get<std::string>():count.dump();
+        uint64_t total{};
+        const auto parsed=std::from_chars(text.data(),text.data()+text.size(),total);
+        if (!text.empty() && parsed.ec==std::errc{} && parsed.ptr==text.data()+text.size())
+            for (auto& section:result) if (section.name=="usage")
+                for (size_t i=0;i<section.children.size() && i<=total;++i)
+                    section.children[i].mount_number=total-i;
+    }
+    // Prefer the counter actually recorded in a mount snapshot over an assumed
+    // consecutive position. Ring-buffer entries may have gaps.
+    for (auto& section:result) if (section.name=="usage")
+        for (auto& mount:section.children) for (const auto& field:mount.children) if (field.name=="stats")
+            for (const auto& stat:field.children) if (stat.name=="threadcount") {
+                uint64_t count{}; const auto parsed=std::from_chars(stat.value.data(),stat.value.data()+stat.value.size(),count);
+                if (!stat.value.empty() && parsed.ec==std::errc{} && parsed.ptr==stat.value.data()+stat.value.size()) mount.mount_number=count;
+            }
+    return result;
+}
+}

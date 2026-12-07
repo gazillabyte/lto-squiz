@@ -1,0 +1,5 @@
+{
+  "repository": "https://github.com/errolt/LTO-CM-Analyzer",
+  "commit": "0ea60a125e29cbb3411be9e1f395bd4415ffca00",
+  "purpose": "Modern usage-layout evaluation; not included in executable"
+}

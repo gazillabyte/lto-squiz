@@ -1,0 +1,7 @@
+; Copyright (c) 2026 GazillaByte. SPDX-License-Identifier: MIT
+EXPORTS
+    check
+    close_reader
+    detect_cm
+    get_cm_info
+    read_cm
