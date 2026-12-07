@@ -6,6 +6,8 @@ LTO Squiz is an open-source Windows tray application that reads an LTO cartridge
 
 Version **1.0.1** · Copyright (c) 2026 **GazillaByte** · [MIT license](LICENSE)
 
+[User guide / Wiki](https://github.com/gazillabyte/lto-squiz/wiki) · [Security policy](SECURITY.md)
+
 ![LTO Squiz showing cartridge tabs, LTFS badges, mount history and a scan notification](docs/images/lto-squiz.png)
 
 ## What you can do

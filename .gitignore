@@ -17,6 +17,7 @@ __pycache__/
 *.MD
 !/README.md
 !/CHANGELOG.md
+!/SECURITY.md
 !/callback.md
 !/decoder.md
 !/development.md
@@ -24,6 +25,18 @@ __pycache__/
 !/reader-dll-framework.md
 !/veritape-reader.md
 !/docs/references/README.md
+!/docs/wiki/Home.md
+!/docs/wiki/Getting-Started.md
+!/docs/wiki/Readers-and-Setup.md
+!/docs/wiki/Scanning-and-Viewing-Results.md
+!/docs/wiki/Reports-and-JSON.md
+!/docs/wiki/Connection-Settings-and-Uploads.md
+!/docs/wiki/Callback-Integrations.md
+!/docs/wiki/Troubleshooting.md
+!/docs/wiki/Privacy-and-Security.md
+!/docs/wiki/Bug-Reports-and-Enhancements.md
+!/docs/wiki/_Sidebar.md
+!/docs/wiki/_Footer.md
 !/templates/callback/README.md
 !/third_party/README.md
 !/third_party/lto-cm-analyzer/README.md

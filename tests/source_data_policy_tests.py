@@ -19,13 +19,14 @@ class SourcePolicyTests(unittest.TestCase):
         for name in ["mptapes.md", "notes/new-vendor.md", "vendor-relationships/terms.txt",
                      "private/message.txt", "invitations/mptapes.md", "invitations/contact.txt",
                      "docs/invitations/contact.csv", "INVITATIONS/contact.txt",
-                     "REPORT.MD", "sample.ltocm", "sample.json"]:
+                     "REPORT.MD", "sample.ltocm", "sample.json", "docs/wiki/private-vendor.md"]:
             with self.subTest(name=name):
                 self.assertTrue(policy.forbidden_name(name))
 
     def test_explicit_public_files(self):
-        for name in ["README.md", "vcpkg.json", "src/tray.cpp", "docs/images/lto-squiz.png",
-                     "docs/images/acr122u-reader-example.png"]:
+        for name in ["README.md", "SECURITY.md", "vcpkg.json", "src/tray.cpp", "docs/images/lto-squiz.png",
+                     "docs/images/acr122u-reader-example.png", "docs/wiki/Home.md",
+                     "docs/wiki/Bug-Reports-and-Enhancements.md"]:
             self.assertFalse(policy.forbidden_name(name))
 
     def test_email_content_in_public_document(self):
