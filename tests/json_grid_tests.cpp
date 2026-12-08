@@ -1,10 +1,19 @@
 // Copyright (c) 2026 GazillaByte. SPDX-License-Identifier: MIT
 #include "json_grid.h"
+#include "manufacturer_icons.h"
+#include "app_resources.h"
 #include <iostream>
 #include <stdexcept>
 void require(bool okay,const char* message) { if (!okay) throw std::runtime_error(message); }
 int main() {
     try {
+        require(squiz::manufacturer_icon_id(" FUJIFILM ")==IDI_MFR_FUJIFILM,"Padded CM manufacturer did not match");
+        require(squiz::manufacturer_icon_id("Hewlett-Packard")==IDI_MFR_HP && squiz::manufacturer_icon_id("Hewlett Packard Enterprise")==IDI_MFR_HPE,"HP/HPE identities were conflated");
+        require(squiz::manufacturer_icon_id("Tandberg Storage ASA")==IDI_MFR_TANDBERG_STORAGE && squiz::manufacturer_icon_id("TANDBERG")==IDI_MFR_TANDBERG,"Tandberg variants did not match");
+        require(squiz::manufacturer_icon_id("Unknown vendor")==IDI_MFR_UNKNOWN && squiz::manufacturer_icon_id("")==IDI_MFR_UNKNOWN,"Unknown manufacturer fallback failed");
+        const auto brands=squiz::json_grid_nodes(R"({"tape":{"manufacturer":"FUJIFILM"},"usage":[{"drive":{"manufacturer":"HP"}}]})");
+        require(squiz::tape_manufacturer_icon_id(brands)==IDI_MFR_FUJIFILM,"Drive brand replaced tape brand");
+        require(squiz::tape_manufacturer_icon_id(squiz::json_grid_nodes(R"({"drive":{"manufacturer":"HP"}})"))==IDI_MFR_UNKNOWN,"Missing tape manufacturer was guessed from drive");
         const auto nodes=squiz::json_grid_nodes(u8R"({"reader":"\u65e5\u672c","tape":{"ltogeneration":4,"usagecount":"0"},"usage":[{"stats":{"errors":0,"valid":false,"count":"9007199254740993"}}],"empty":[],"missing":null})");
         require(nodes.size()==5 && nodes[0].name=="reader" && nodes[0].value==u8"\u65e5\u672c","Unicode/order failed");
         require(nodes[1].name=="tape" && nodes[1].children[0].name=="ltogeneration" && nodes[1].children[0].value=="4" && nodes[1].children[1].value=="0","Nested tape fields failed");

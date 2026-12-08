@@ -212,6 +212,9 @@ bool ChipTracker::changed(const Discovery& result, bool force_read) {
 }
 void ChipTracker::read_failed(const std::string& id) { if (present_ == id) present_.clear(); }
 HttpResponse send_report(const HttpRequest& request, const std::atomic_bool* cancelled) {
+    return send_report_with_progress(request,cancelled,{});
+}
+HttpResponse send_report_with_progress(const HttpRequest& request, const std::atomic_bool* cancelled,const UploadProgress& progress) {
     validate_endpoint(request.settings.endpoint);
     curl_ready();
     std::unique_ptr<CURL, decltype(&curl_easy_cleanup)> curl(curl_easy_init(), curl_easy_cleanup);
@@ -246,9 +249,15 @@ HttpResponse send_report(const HttpRequest& request, const std::atomic_bool* can
     option(CURLOPT_NOSIGNAL, 1L);
     option(CURLOPT_WRITEFUNCTION, +[](char*, size_t size, size_t count, void*) -> size_t { return size*count; });
     option(CURLOPT_NOPROGRESS, 0L);
-    option(CURLOPT_XFERINFODATA, const_cast<std::atomic_bool*>(cancelled));
-    option(CURLOPT_XFERINFOFUNCTION, +[](void* data, curl_off_t, curl_off_t, curl_off_t, curl_off_t) -> int {
-        return data && static_cast<std::atomic_bool*>(data)->load() ? 1 : 0;
+    struct Transfer { const std::atomic_bool* cancelled; const UploadProgress& progress; } transfer{cancelled,progress};
+    option(CURLOPT_XFERINFODATA, &transfer);
+    option(CURLOPT_XFERINFOFUNCTION, +[](void* data, curl_off_t, curl_off_t, curl_off_t total, curl_off_t sent) -> int {
+        const auto& state=*static_cast<Transfer*>(data);
+        if (state.cancelled && state.cancelled->load()) return 1;
+        // Never let a C++ exception escape through libcurl's C callback.
+        try { if (state.progress && total>0 && sent>=0) state.progress(static_cast<uint64_t>(sent),static_cast<uint64_t>(total)); }
+        catch (...) { return 1; }
+        return 0;
     });
     const auto code = curl_easy_perform(curl.get());
     SecureZeroMemory(password.data(), password.size());

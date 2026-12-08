@@ -52,15 +52,36 @@ squiz::ChipTracker chip_tracker;
 std::future<squiz::Discovery> scan;
 bool scan_forced = false;
 bool manual_scan_pending = false;
-struct ScanCompletion { squiz::Delivery delivery; std::wstring summary; std::optional<squiz::Report> preview; };
+struct ScanCompletion { squiz::Delivery delivery; std::wstring summary; bool callback_failed{}; std::wstring detail; };
 squiz::CallbackDispatcher* scan_callbacks{};
-struct PendingDelivery { std::string chip_id; std::future<ScanCompletion> work; };
+struct PendingDelivery { std::string chip_id; uint64_t sequence; std::future<ScanCompletion> work; };
 std::vector<PendingDelivery> deliveries;
 std::atomic_bool closing{false};
 std::wstring delivery_message;
-std::mutex completion_messages_mutex;
-std::vector<std::wstring> completion_messages;
+struct ScanUiEvent { std::string chip_id; squiz::ScanProgress progress; std::string json; };
+std::mutex scan_events_mutex;
+std::vector<ScanUiEvent> scan_events;
+uint64_t scan_sequence{};
 bool initial_scan = true;
+
+std::wstring scan_text(UINT id) {
+    const wchar_t* text{};
+    const int length=LoadStringW(app_instance,id,reinterpret_cast<LPWSTR>(&text),0);
+    return length>0?std::wstring(text,length):std::wstring{};
+}
+void post_scan_event(const std::string& id,uint64_t sequence,squiz::ScanStage stage,int percent=-1,std::wstring detail={},std::string json={}) {
+    if (closing.load()) return;
+    std::lock_guard<std::mutex> lock(scan_events_mutex);
+    scan_events.push_back({id,{sequence,stage,percent,std::move(detail)},std::move(json)});
+}
+void collect_scan_events() {
+    std::vector<ScanUiEvent> events;
+    { std::lock_guard<std::mutex> lock(scan_events_mutex); events.swap(scan_events); }
+    for (const auto& event:events) {
+        if (!event.json.empty()) squiz::set_json_scan_report(event.chip_id,event.progress.sequence,event.json);
+        squiz::update_json_scan(event.chip_id,event.progress);
+    }
+}
 
 void trace(const std::wstring& line) { if (app_log) app_log->write(line); }
 void show_result();
@@ -99,12 +120,7 @@ void request_manual_scan() {
 }
 void collect_work(HWND window) {
     using namespace std::chrono_literals;
-    std::vector<std::wstring> ready_messages;
-    {
-        std::lock_guard<std::mutex> lock(completion_messages_mutex);
-        ready_messages.swap(completion_messages);
-    }
-    for (const auto& text : ready_messages) show_completion(window,text);
+    collect_scan_events();
     if (scan.valid() && scan.wait_for(0ms) == std::future_status::ready) {
         const bool forced = scan_forced;
         scan_forced = false;
@@ -125,22 +141,31 @@ void collect_work(HWND window) {
                 const auto id = squiz::utf8(chip);
                 trace((forced ? L"Manual refresh of CM chip " : L"New CM chip ") + std::wstring(chip) + L"; reading raw memory into the executable.");
                 delivery_message = L"Reading CM " + std::wstring(chip) + L"...";
-                auto work = std::async(std::launch::async, [target] {
+                const auto sequence=++scan_sequence;
+                if (!squiz::begin_json_scan(window,app_instance,id,sequence)) trace(L"Could not open scan progress window.");
+                auto work = std::async(std::launch::async, [target,id,sequence] {
                     const auto memory = squiz::read_raw_memory(target, trace);
+                    post_scan_event(id,sequence,squiz::ScanStage::decoding);
                     const auto report = squiz::create_report(target,memory);
                     squiz::Settings settings;
                     bool settings_failed = false;
                     try { settings = squiz::load_settings(); } catch (...) { settings_failed = true; }
-                    auto summary = squiz::scan_notification(report) + L"\nJSON saved locally.";
                     bool saved = false;
-                    bool http_called = false;
                     squiz::Delivery delivered;
+                    post_scan_event(id,sequence,squiz::ScanStage::saving);
                     try {
                         delivered = squiz::deliver_report(report, settings, squiz::data_directory(), &closing,[&](const squiz::HttpRequest& request,const std::atomic_bool* cancelled) {
-                            http_called = true;
-                            return squiz::send_report(request,cancelled);
+                            post_scan_event(id,sequence,squiz::ScanStage::uploading,0);
+                            int last_percent=-1;
+                            return squiz::send_report_with_progress(request,cancelled,[&](uint64_t sent,uint64_t total) {
+                                const int percent=static_cast<int>(std::min<uint64_t>(sent,total)*100/total);
+                                if (percent==last_percent) return;
+                                last_percent=percent;
+                                post_scan_event(id,sequence,percent==100?squiz::ScanStage::waiting_for_server:squiz::ScanStage::uploading,percent==100?-1:percent);
+                            });
                         },[&] {
                             saved = true;
+                            post_scan_event(id,sequence,squiz::ScanStage::saving,-1,{},report.json);
                         });
                     } catch (...) {
                         SecureZeroMemory(settings.password.data(), settings.password.size()*sizeof(wchar_t));
@@ -148,20 +173,27 @@ void collect_work(HWND window) {
                         delivered = {false,false,L"JSON saved locally; upload failed. Check connection settings."};
                     }
                     SecureZeroMemory(settings.password.data(), settings.password.size()*sizeof(wchar_t));
-                    if (settings_failed) { delivered.success = false; delivered.message = L"JSON saved locally; upload skipped because connection settings could not be loaded."; }
+                    if (settings_failed) { delivered.success = false; delivered.message = scan_text(IDS_SCAN_UPLOAD_SKIPPED); }
                     // HTTP failure does not suppress the independent DLL hook.
                     // A missing/DUMMY DLL does not count as a scan callback.
-                    const auto dll = scan_callbacks ? scan_callbacks->notify(report.json) : squiz::CallbackResult{};
-                    summary=squiz::scan_notification(report,dll.message)+L"\nJSON saved locally.";
-                    if (!closing.load()) {
-                        std::lock_guard<std::mutex> lock(completion_messages_mutex);
-                        completion_messages.push_back(summary);
+                    squiz::CallbackResult dll;
+                    if (scan_callbacks) {
+                        post_scan_event(id,sequence,squiz::ScanStage::callback,-1,delivered.message);
+                        if (scan_callbacks->state()==squiz::CallbackState::active) dll=scan_callbacks->notify(report.json);
                     }
+                    const auto summary=squiz::scan_notification(report,dll.message)+L"\nJSON saved locally.";
                     if (dll.called && !dll.success) trace(L"DLL scan callback failed; saved JSON and HTTP result retained.");
-                    return ScanCompletion{std::move(delivered),std::move(summary),
-                        !http_called && !dll.called ? std::optional<squiz::Report>(report) : std::nullopt};
+                    std::wstring detail=delivered.message;
+                    if (dll.called) {
+                        const auto reply=scan_text(dll.success?IDS_SCAN_CALLBACK_OK:IDS_SCAN_CALLBACK_FAILED)+(dll.message.empty()?L"":L" "+squiz::wide(dll.message));
+                        auto label=scan_text(IDS_SCAN_CALLBACK_STATUS);
+                        const auto placeholder=label.find(L"%s");
+                        if (placeholder!=std::wstring::npos) label.replace(placeholder,2,reply);
+                        detail+=L"\n"+label;
+                    }
+                    return ScanCompletion{std::move(delivered),summary,dll.called && !dll.success,std::move(detail)};
                 });
-                deliveries.push_back({id,std::move(work)});
+                deliveries.push_back({id,sequence,std::move(work)});
             } else if (selected_reader.cm_status == squiz::CmStatus::detected && selected_reader.cm_info) {
                 trace(L"Same CM chip remains present; no new read event, JSON write, or upload.");
             }
@@ -197,17 +229,21 @@ void collect_work(HWND window) {
             const auto completed = it->work.get();
             delivery_message = completed.delivery.message;
             trace(delivery_message);
-            if (completed.preview && !closing.load()) {
-                const auto& report=*completed.preview;
-                trace(squiz::show_json_window(window,app_instance,report.filename,report.json)
-                    ? L"Opened nonmodal JSON property grid for "+squiz::wide(report.filename)
-                    : L"Could not open JSON property grid.");
+            if (!closing.load()) {
+                // Drain saved-report events before the terminal state; a window
+                // explicitly closed during processing must never be recreated.
+                collect_scan_events();
+                const bool failed=!completed.delivery.success || completed.callback_failed;
+                squiz::update_json_scan(it->chip_id,{it->sequence,failed?squiz::ScanStage::complete_with_errors:squiz::ScanStage::complete,100,completed.detail});
+                show_completion(window,completed.summary+(failed?L"\n"+scan_text(IDS_SCAN_DELIVERY_ERROR):L""),failed);
             }
         }
         catch (const std::exception& error) {
             chip_tracker.read_failed(it->chip_id);
             delivery_message = L"CM read/JSON creation failed. See discovery log.";
             trace(delivery_message + L" " + squiz::wide(error.what()));
+            collect_scan_events();
+            squiz::update_json_scan(it->chip_id,{it->sequence,squiz::ScanStage::failed,100,squiz::wide(error.what())+L"\n"+scan_text(IDS_SCAN_RETAINED)});
             show_completion(window,L"Scan failed.\nChip: " + squiz::wide(it->chip_id) + L"\nCM read or JSON save failed. See discovery log.",true);
         }
         it = deliveries.erase(it);

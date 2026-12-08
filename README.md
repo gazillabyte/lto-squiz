@@ -8,6 +8,8 @@ Version **1.0.1** · Copyright (c) 2026 **GazillaByte** · [MIT license](LICENSE
 
 [User guide / Wiki](https://github.com/gazillabyte/lto-squiz/wiki) · [Security policy](SECURITY.md)
 
+Development source adds immediate scan feedback with operation-coloured progress meters and visible HTTP/DLL processing. This is unreleased; the feature list and download below describe 1.0.1.
+
 ![LTO Squiz showing cartridge tabs, LTFS badges, mount history and a scan notification](docs/images/lto-squiz.png)
 
 ## What you can do

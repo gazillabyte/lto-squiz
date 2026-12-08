@@ -8,6 +8,7 @@
 #include <filesystem>
 #include "json_dialog.h"
 #include "json_grid.h"
+#include "manufacturer_icons.h"
 #include "settings_dialog.h"
 #include "app_service.h"
 #include "app_resources.h"
@@ -15,9 +16,25 @@
 #include <algorithm>
 #include <memory>
 #include <cctype>
+#include <uxtheme.h>
+#pragma comment(linker,"/manifestdependency:\"type='win32' name='Microsoft.Windows.Common-Controls' version='6.0.0.0' processorArchitecture='*' publicKeyToken='6595b64144ccf1df' language='*'\"")
 
 
 namespace squiz {
+COLORREF scan_stage_colour(ScanStage stage) {
+    switch (stage) {
+    case ScanStage::reading: return RGB(0,120,215);
+    case ScanStage::decoding: return RGB(135,70,180);
+    case ScanStage::saving: return RGB(0,135,125);
+    case ScanStage::uploading: return RGB(210,100,0);
+    case ScanStage::waiting_for_server: return RGB(160,80,0);
+    case ScanStage::callback: return RGB(80,85,190);
+    case ScanStage::complete: return RGB(20,140,70);
+    case ScanStage::complete_with_errors: return RGB(180,125,0);
+    case ScanStage::failed: return RGB(200,45,45);
+    }
+    return GetSysColor(COLOR_HIGHLIGHT);
+}
 namespace {
 CString resource_text(UINT id) { CString text; text.LoadString(id); return text; }
 struct FieldText { const char* key; UINT label,description; };
@@ -36,6 +53,32 @@ CString field_description(const std::string& key) {
     for (const auto& field:field_texts) if (key==field.key) return resource_text(field.description);
     return resource_text(!key.empty() && key[0]=='[' ? IDS_FIELD_ITEM : IDS_FIELD_UNKNOWN);
 }
+class ManufacturerProperty final : public CMFCPropertyGridProperty {
+    UINT icon_id_;
+public:
+    ManufacturerProperty(const CString& label,const CString& value,const CString& description,UINT icon_id)
+        :CMFCPropertyGridProperty(label,COleVariant(value),description),icon_id_(icon_id) {
+        AllowEdit(FALSE); SetData(icon_id);
+    }
+    void OnDrawValue(CDC* dc,CRect rect) override {
+        const UINT dpi=GetDpiForWindow(m_pWndList->GetSafeHwnd());
+        const int size=std::max(1,std::min(MulDiv(16,dpi,96),rect.Height()-2));
+        const int padding=MulDiv(3,dpi,96),reserve=size+padding;
+        const auto icon=static_cast<HICON>(LoadImageW(AfxGetInstanceHandle(),MAKEINTRESOURCEW(icon_id_),IMAGE_ICON,size,size,LR_SHARED));
+        if (!icon || rect.Width()<reserve+padding) { CMFCPropertyGridProperty::OnDrawValue(dc,rect); return; }
+        const auto original=rect;
+        rect.left+=reserve;
+        CMFCPropertyGridProperty::OnDrawValue(dc,rect);
+        // Paint just the reserved icon cell; the native grid draws the value,
+        // selection, truncation and accessibility text using its usual path.
+        CRect cell=original; cell.top++; cell.right=rect.left;
+        COLORREF background=m_pWndList->GetBkColor();
+        dc->FillSolidRect(cell,background);
+        const int saved=dc->SaveDC(); dc->IntersectClipRect(original);
+        DrawIconEx(dc->GetSafeHdc(),original.left+padding,original.top+(original.Height()-size)/2,icon,size,size,0,nullptr,DI_NORMAL);
+        dc->RestoreDC(saved);
+    }
+};
 CMFCPropertyGridProperty* make_property(const JsonGridNode& node,const CString& label={},const CString& description={}) {
     const auto display_label=label.IsEmpty()?field_label(node.name):label;
     const auto display_description=description.IsEmpty()?field_description(node.name):description;
@@ -54,12 +97,19 @@ CMFCPropertyGridProperty* make_property(const JsonGridNode& node,const CString& 
             } else property->AddSubItem(make_property(child));
         }
     } else {
-        property=new CMFCPropertyGridProperty(display_label,COleVariant(wide(json_grid_display_value(node)).c_str()),display_description);
+        if (node.name=="manufacturer" || node.name=="servowritermanufacturer" || node.name=="initializingmanufacturer")
+            property=new ManufacturerProperty(display_label,wide(json_grid_display_value(node)).c_str(),display_description,manufacturer_icon_id(node.value));
+        else property=new CMFCPropertyGridProperty(display_label,COleVariant(wide(json_grid_display_value(node)).c_str()),display_description);
         property->AllowEdit(FALSE);
     }
     return property;
 }
 constexpr UINT tear_off_message=WM_APP+42;
+struct QuietTabSelection {
+    BOOL previous=CMFCTabCtrl::m_bEnableActivate;
+    QuietTabSelection() { CMFCTabCtrl::m_bEnableActivate=FALSE; }
+    ~QuietTabSelection() { CMFCTabCtrl::m_bEnableActivate=previous; }
+};
 class JsonDialog;
 bool detach_page(JsonDialog&,size_t,CPoint);
 class ScanTabs final : public CMFCTabCtrl {
@@ -107,18 +157,85 @@ class JsonDialog final : public CDialogEx {
         std::string chip_id;
         std::unique_ptr<CMFCPropertyGridCtrl> grid;
         bool ltfs{};
+        UINT manufacturer_icon{IDI_MFR_UNKNOWN};
+        bool has_report{};
+        bool previous_report{};
+        ScanProgress progress{0,ScanStage::complete,100,{}};
     };
     // MFC tab metadata must be destroyed before the page CWnd objects.
     std::vector<Page> pages_;
+    struct Activity { std::string chip_id; ScanProgress progress; bool has_report{},previous_report{}; };
+    std::optional<Activity> activity_;
     CImageList badge_images_;
     ScanTabs tabs_;
     HWND owner_;
+    bool compact_{};
+    int expanded_height_{};
+    void refresh_progress() {
+        if (floating_) return; // Progress belongs to the tab host, never a torn page.
+        const int active=tabs_.GetActiveTab();
+        if (!activity_ && (active<0 || static_cast<size_t>(active)>=pages_.size())) return;
+        const auto* page=active>=0 && static_cast<size_t>(active)<pages_.size()?&pages_[active]:nullptr;
+        const auto& progress=activity_?activity_->progress:page->progress;
+        const bool previous_report=activity_?activity_->previous_report:page->previous_report;
+        const bool has_report=activity_?activity_->has_report:page->has_report;
+        UINT label=IDS_SCAN_READING;
+        switch (progress.stage) {
+        case ScanStage::reading: label=IDS_SCAN_READING; break;
+        case ScanStage::decoding: label=IDS_SCAN_DECODING; break;
+        case ScanStage::saving: label=IDS_SCAN_SAVING; break;
+        case ScanStage::uploading: label=IDS_SCAN_UPLOADING; break;
+        case ScanStage::waiting_for_server: label=IDS_SCAN_WAITING; break;
+        case ScanStage::callback: label=IDS_SCAN_CALLBACK; break;
+        case ScanStage::complete: label=IDS_SCAN_COMPLETE; break;
+        case ScanStage::complete_with_errors: label=IDS_SCAN_DELIVERY_ERROR; break;
+        case ScanStage::failed: label=IDS_SCAN_FAILED; break;
+        }
+        CString status=dialog_string(label);
+        if (activity_) status=CString(wide(activity_->chip_id).c_str())+L": "+status;
+        if (progress.percent>=0 && progress.stage==ScanStage::uploading) {
+            CString percent; percent.Format(L" %d%%",std::clamp(progress.percent,0,100)); status+=percent;
+        }
+        if (previous_report) status+=L" "+dialog_string(IDS_SCAN_PREVIOUS);
+        else if (!has_report && progress.stage==ScanStage::reading) status+=L" "+dialog_string(IDS_SCAN_NO_DATA);
+        CString visible=status;
+        if (!progress.detail.empty()) { CString extra(progress.detail.c_str()); extra.Replace(L"\r",L""); extra.Replace(L"\n",L" | "); visible+=L" "+extra; }
+        SetDlgItemText(IDC_SCAN_STATUS,visible);
+        if (auto* bar=GetDlgItem(IDC_SCAN_PROGRESS)) {
+            const bool terminal=progress.stage==ScanStage::complete || progress.stage==ScanStage::complete_with_errors || progress.stage==ScanStage::failed;
+            const bool marquee=!terminal && progress.percent<0;
+            bar->SendMessage(PBM_SETMARQUEE,FALSE,0);
+            bar->ModifyStyle(marquee?0:PBS_MARQUEE,marquee?PBS_MARQUEE:0);
+            bar->SendMessage(PBM_SETRANGE32,0,100);
+            bar->SendMessage(PBM_SETSTATE,progress.stage==ScanStage::failed?PBST_ERROR:progress.stage==ScanStage::complete_with_errors?PBST_PAUSED:PBST_NORMAL);
+            HIGHCONTRASTW contrast{sizeof(contrast)};
+            const bool high_contrast=SystemParametersInfoW(SPI_GETHIGHCONTRAST,sizeof(contrast),&contrast,0) && (contrast.dwFlags&HCF_HIGHCONTRASTON);
+            bar->SendMessage(PBM_SETBARCOLOR,0,high_contrast?GetSysColor(COLOR_HIGHLIGHT):scan_stage_colour(progress.stage));
+            if (marquee) bar->SendMessage(PBM_SETMARQUEE,TRUE,40);
+            else bar->SendMessage(PBM_SETPOS,terminal?100:std::clamp(progress.percent,0,100));
+        }
+        // Keep detailed transport results and callback replies available even
+        // when the compact footer is truncated. This is UI state, never JSON.
+        CString detail=status;
+        if (!progress.detail.empty()) detail+=L"\r\n"+CString(progress.detail.c_str());
+        update_title();
+        progress_tip_.UpdateTipText(detail,GetDlgItem(IDC_SCAN_STATUS));
+    }
+    CToolTipCtrl progress_tip_;
     void update_title() {
         const int active=floating_?0:tabs_.GetActiveTab();
         if (active<0 || static_cast<size_t>(active)>=pages_.size()) return;
         CString title=dialog_string(IDS_SCAN_TITLE);
         if (floating_) title.Format(dialog_string(IDS_CM_TITLE),wide(pages_[active].chip_id).c_str());
         SetWindowText(title);
+        if (floating_) {
+            const UINT dpi=GetDpiForWindow(GetSafeHwnd());
+            for (const auto large:{false,true}) {
+                const auto icon=static_cast<HICON>(LoadImageW(AfxGetInstanceHandle(),MAKEINTRESOURCEW(pages_[active].manufacturer_icon),IMAGE_ICON,
+                    GetSystemMetricsForDpi(large?SM_CXICON:SM_CXSMICON,dpi),GetSystemMetricsForDpi(large?SM_CYICON:SM_CYSMICON,dpi),LR_SHARED));
+                if (icon) SetIcon(icon,large);
+            }
+        }
     }
 public:
     explicit JsonDialog(HWND owner,bool floating=false)
@@ -127,7 +244,18 @@ public:
         CDialogEx::OnInitDialog();
         ModifyStyleEx(0,WS_EX_APPWINDOW);
         initialize_dialog_style(*this,IDD_JSON_REPORT);
-        if (floating_) { if (auto* menu=GetMenu()) { menu->DeleteMenu(0,MF_BYPOSITION); DrawMenuBar(); } CenterWindow(); return TRUE; }
+        // The themed Windows progress renderer ignores custom bar colours.
+        // Keep the native control, but let it honour our operation palette.
+        if (auto* bar=GetDlgItem(IDC_SCAN_PROGRESS)) SetWindowTheme(bar->GetSafeHwnd(),L"",L"");
+        progress_tip_.Create(this,TTS_ALWAYSTIP|TTS_NOPREFIX);
+        progress_tip_.SetMaxTipWidth(600);
+        progress_tip_.AddTool(GetDlgItem(IDC_SCAN_STATUS),L" ");
+        if (floating_) {
+            if (auto* menu=GetMenu()) { menu->DeleteMenu(0,MF_BYPOSITION); DrawMenuBar(); }
+            GetDlgItem(IDC_SCAN_PROGRESS)->ShowWindow(SW_HIDE);
+            GetDlgItem(IDC_SCAN_STATUS)->ShowWindow(SW_HIDE);
+            CenterWindow(); return FALSE;
+        }
         CRect area(0,0,1,1);
         if (!tabs_.Create(CMFCTabCtrl::STYLE_3D_VS2005,area,this,IDC_SCAN_TABS,CMFCTabCtrl::LOCATION_TOP)) { DestroyWindow(); return TRUE; }
         tabs_.SetFont(GetFont()); tabs_.AutoDestroyWindow(FALSE);
@@ -141,10 +269,12 @@ public:
             badge_images_.Add(CBitmap::FromHandle(bitmap),RGB(255,0,255)); DeleteObject(bitmap);
             tabs_.SetImageList(badge_images_.GetSafeHandle());
         }
-        layout(); CenterWindow(); return TRUE;
+        // Modeless background scans must not focus the default Close button.
+        layout(); CenterWindow(); return FALSE;
     }
-    bool add_scan(const std::string& filename,const std::string& json) {
-        const auto nodes=json_grid_nodes(json);
+    bool add_scan(const std::string& filename,const std::string& json,bool select=true,bool pending=false) {
+        const QuietTabSelection quiet;
+        const auto nodes=pending?std::vector<JsonGridNode>{}:json_grid_nodes(json);
         const bool ltfs=json_grid_is_ltfs(nodes);
         const auto chip_id=std::filesystem::path(filename).stem().string();
         auto existing=std::find_if(pages_.begin(),pages_.end(),[&](const auto& page) { return page.chip_id==chip_id; });
@@ -157,6 +287,9 @@ public:
             if (!floating_) tabs_.AddTab(pages_.back().grid.get(),wide(chip_id).c_str(),ltfs?0:static_cast<UINT>(-1),FALSE);
         }
         pages_[index].ltfs=ltfs;
+        pages_[index].manufacturer_icon=tape_manufacturer_icon_id(nodes);
+        pages_[index].has_report=!pending;
+        pages_[index].previous_report=false;
         if (!floating_) tabs_.SetTabIcon(static_cast<int>(index),ltfs?0:static_cast<UINT>(-1));
         auto& grid=*pages_[index].grid; grid.SetRedraw(FALSE); grid.RemoveAll();
         try { for (const auto& node:nodes) grid.AddProperty(make_property(node)); }
@@ -168,9 +301,55 @@ public:
             if (section->GetName()==field_label("usage")) for (int j=0;j<section->GetSubItemsCount();++j) section->GetSubItem(j)->Expand(FALSE);
         }
         if (grid.GetPropertyCount()) grid.SetCurSel(grid.GetProperty(0));
-        if (!floating_) { tabs_.SetActiveTab(static_cast<int>(index)); tabs_.EnsureVisible(static_cast<int>(index)); }
+        if (!floating_ && select) { tabs_.SetActiveTab(static_cast<int>(index)); tabs_.EnsureVisible(static_cast<int>(index)); }
         layout(); grid.SetRedraw(TRUE); grid.RedrawWindow(); update_title();
-        ShowWindow(SW_SHOWNORMAL); return true;
+        refresh_progress(); ShowWindow(SW_SHOWNOACTIVATE); return true;
+    }
+    bool begin_scan(const std::string& id,uint64_t sequence) {
+        const QuietTabSelection quiet;
+        const bool existed=has_chip(id);
+        if (!existed && !add_scan(id+".json",{},true,true)) return false;
+        for (auto& page:pages_) if (page.chip_id==id) {
+            if (!existed) page.has_report=false;
+            page.previous_report=page.has_report;
+            page.progress={sequence,ScanStage::reading,-1,{}};
+            if (!floating_) { const int index=static_cast<int>(&page-pages_.data()); tabs_.SetActiveTab(index); tabs_.EnsureVisible(index); }
+            refresh_progress(); ShowWindow(SW_SHOWNOACTIVATE); return true;
+        }
+        return false;
+    }
+    bool update_scan(const std::string& id,const ScanProgress& progress) {
+        for (auto& page:pages_) if (page.chip_id==id && page.progress.sequence==progress.sequence) {
+            const auto stage=page.progress.stage;
+            if (stage==ScanStage::complete || stage==ScanStage::complete_with_errors || stage==ScanStage::failed) return false;
+            page.progress=progress; refresh_progress(); return true;
+        }
+        return false;
+    }
+    bool set_report(const std::string& id,uint64_t sequence,const std::string& json) {
+        for (const auto& page:pages_) if (page.chip_id==id && page.progress.sequence==sequence)
+            return add_scan(id+".json",json,false);
+        return false;
+    }
+    bool has_report(const std::string& id) const {
+        for (const auto& page:pages_) if (page.chip_id==id) return page.has_report;
+        return false;
+    }
+    void start_activity(const std::string& id,uint64_t sequence,bool previous) {
+        activity_=Activity{id,{sequence,ScanStage::reading,-1,{}},previous,previous};
+        refresh_progress(); ShowWindow(SW_SHOWNOACTIVATE); layout();
+    }
+    bool update_activity(const std::string& id,const ScanProgress& progress) {
+        if (!activity_ || activity_->chip_id!=id || activity_->progress.sequence!=progress.sequence) return false;
+        const auto stage=activity_->progress.stage;
+        if (stage==ScanStage::complete || stage==ScanStage::complete_with_errors || stage==ScanStage::failed) return false;
+        activity_->progress=progress; refresh_progress(); return true;
+    }
+    bool activity_saved(const std::string& id,uint64_t sequence) {
+        if (activity_ && activity_->chip_id==id && activity_->progress.sequence==sequence) {
+            activity_->has_report=true; activity_->previous_report=false; refresh_progress(); return true;
+        }
+        return false;
     }
     size_t tab_count() const { return pages_.size(); }
     bool floating() const { return floating_; }
@@ -180,11 +359,12 @@ public:
         return false;
     }
     BOOL PreTranslateMessage(MSG* message) override {
+        if (progress_tip_.GetSafeHwnd()) progress_tip_.RelayEvent(message);
         if (!floating_ && message->message==WM_KEYDOWN && message->wParam==VK_TAB && (GetKeyState(VK_CONTROL)&0x8000) && !pages_.empty()) {
             const int count=static_cast<int>(pages_.size());
             const int step=(GetKeyState(VK_SHIFT)&0x8000)?-1:1;
             const int next=(tabs_.GetActiveTab()+count+step)%count;
-            tabs_.SetActiveTab(next); tabs_.EnsureVisible(next); pages_[next].grid->SetFocus(); return TRUE;
+            tabs_.SetActiveTab(next); tabs_.EnsureVisible(next); pages_[next].grid->SetFocus(); refresh_progress(); return TRUE;
         }
         return CDialogEx::PreTranslateMessage(message);
     }
@@ -203,6 +383,7 @@ public:
     afx_msg LRESULT OnTabChanged(WPARAM,LPARAM) {
         update_title(); const int active=floating_?0:tabs_.GetActiveTab();
         if (active>=0 && static_cast<size_t>(active)<pages_.size()) size_grid_name_column(*this,*pages_[active].grid);
+        refresh_progress();
         return 0;
     }
     afx_msg void OnSize(UINT type,int width,int height) { CDialogEx::OnSize(type,width,height); layout(); }
@@ -212,17 +393,34 @@ public:
             return;
         }
         if (!tabs_.GetSafeHwnd()) return;
-        CRect metrics(0,0,50,12), spacing(0,0,7,7), client;
-        MapDialogRect(&metrics); MapDialogRect(&spacing); GetClientRect(client);
-        const int x=spacing.Width(),y=spacing.Height();
+        CRect metrics(0,0,50,12), spacing(0,0,7,7), footer_gap(0,0,3,3), client, window;
+        MapDialogRect(&metrics); MapDialogRect(&spacing); MapDialogRect(&footer_gap);
+        GetClientRect(client); GetWindowRect(window);
+        const int x=spacing.Width(),y=spacing.Height(),gap=footer_gap.Height();
+        if (pages_.empty() && !compact_ && IsWindowVisible()) {
+            expanded_height_=window.Height(); compact_=true;
+            CRect strip; tabs_.GetTabsRect(strip);
+            const int height=2*y+std::max(metrics.Height(),strip.Height())+2*gap+2*metrics.Height()+window.Height()-client.Height();
+            SetWindowPos(nullptr,0,0,window.Width(),height,SWP_NOMOVE|SWP_NOZORDER|SWP_NOACTIVATE);
+            GetClientRect(client);
+        } else if (!pages_.empty() && compact_) {
+            compact_=false;
+            SetWindowPos(nullptr,0,0,window.Width(),expanded_height_,SWP_NOMOVE|SWP_NOZORDER|SWP_NOACTIVATE);
+            GetClientRect(client);
+        }
         const int top=std::max<int>(y,client.bottom-y-metrics.Height());
-        if (auto* button=GetDlgItem(IDCANCEL)) button->MoveWindow(std::max<int>(x,client.right-x-metrics.Width()),top,metrics.Width(),metrics.Height());
-        tabs_.MoveWindow(x,y,std::max(1,client.Width()-2*x),std::max(1,top-2*y)); tabs_.RecalcLayout();
+        const int button_left=std::max<int>(x,client.right-x-metrics.Width());
+        const int footer_width=std::max(1,button_left-gap-x);
+        if (auto* button=GetDlgItem(IDCANCEL)) button->MoveWindow(button_left,top,metrics.Width(),metrics.Height());
+        const int status_top=std::max(y,top-metrics.Height()-gap);
+        if (auto* status=GetDlgItem(IDC_SCAN_STATUS)) status->MoveWindow(x,status_top,std::max(1,client.Width()-2*x),metrics.Height());
+        if (auto* progress=GetDlgItem(IDC_SCAN_PROGRESS)) progress->MoveWindow(x,top,footer_width,metrics.Height());
+        tabs_.MoveWindow(x,y,std::max(1,client.Width()-2*x),std::max(1,status_top-y-gap)); tabs_.RecalcLayout();
         for (const auto& page:pages_) size_grid_name_column(*this,*page.grid);
     }
     afx_msg void OnGetMinMaxInfo(MINMAXINFO* info) {
         CDialogEx::OnGetMinMaxInfo(info); const UINT dpi=GetDpiForWindow(GetSafeHwnd());
-        info->ptMinTrackSize.x=MulDiv(390,dpi,96); info->ptMinTrackSize.y=MulDiv(360,dpi,96);
+        info->ptMinTrackSize.x=MulDiv(390,dpi,96); info->ptMinTrackSize.y=MulDiv(!floating_ && pages_.empty()?130:360,dpi,96);
     }
     DECLARE_MESSAGE_MAP()
 };
@@ -268,20 +466,20 @@ bool detach_page(JsonDialog& source,size_t index,CPoint point) {
     ::SetWindowLongPtrW(dialog->GetSafeHwnd(),GWLP_HWNDPARENT,reinterpret_cast<LONG_PTR>(source.owner_));
     dialog->pages_.reserve(1); scan_windows.reserve(scan_windows.size()+1);
     auto page=std::move(source.pages_[index]);
+    if (!source.activity_) source.activity_=JsonDialog::Activity{page.chip_id,page.progress,page.has_report,page.previous_report};
     source.pages_.erase(source.pages_.begin()+index);
     source.tabs_.RemoveTab(static_cast<int>(index));
     page.grid->SetParent(dialog.get());
     // The original dialog owns its resource font and can now be destroyed.
     page.grid->SetFont(dialog->GetFont()); page.grid->ShowWindow(SW_SHOW);
-    dialog->pages_.push_back(std::move(page)); dialog->layout(); dialog->update_title();
+    dialog->pages_.push_back(std::move(page)); dialog->layout(); dialog->update_title(); dialog->refresh_progress();
     CRect rect; dialog->GetWindowRect(rect);
     MONITORINFO monitor{sizeof(monitor)}; GetMonitorInfo(MonitorFromPoint(point,MONITOR_DEFAULTTONEAREST),&monitor);
     const int left=std::clamp<int>(point.x,monitor.rcWork.left,std::max<int>(monitor.rcWork.left,monitor.rcWork.right-rect.Width()));
     const int top=std::clamp<int>(point.y,monitor.rcWork.top,std::max<int>(monitor.rcWork.top,monitor.rcWork.bottom-rect.Height()));
     dialog->SetWindowPos(nullptr,left,top,0,0,SWP_NOSIZE|SWP_NOZORDER|SWP_SHOWWINDOW);
     scan_windows.push_back(std::move(dialog));
-    if (source.pages_.empty()) source.DestroyWindow();
-    else { source.layout(); source.update_title(); }
+    source.layout(); source.update_title(); source.refresh_progress();
     return true;
 }
 }
@@ -312,6 +510,47 @@ bool show_json_window(HWND owner,HINSTANCE instance,const std::string& filename,
         scan_windows.push_back(std::move(dialog)); return true;
     } catch (CException* e) { e->Delete(); return false; }
     catch (...) { return false; }
+}
+bool begin_json_scan(HWND owner,HINSTANCE instance,const std::string& chip_id,uint64_t sequence) {
+    if (!sequence || chip_id.size()!=8 || chip_id.find_first_not_of("0123456789ABCDEF")!=std::string::npos || !initialize_dialog_support(instance)) return false;
+    collect_closed_json_windows();
+    try {
+        JsonDialog* host{};
+        JsonDialog* target{};
+        for (const auto& window:scan_windows) {
+            if (!window->floating()) host=window.get();
+            if (window->has_chip(chip_id)) target=window.get();
+        }
+        if (!host) {
+            auto dialog=std::make_unique<JsonDialog>(owner);
+            if (!dialog->Create(IDD_JSON_REPORT,owner?CWnd::FromHandle(owner):nullptr) || !::IsWindow(dialog->GetSafeHwnd())) return false;
+            ::SetWindowLongPtrW(dialog->GetSafeHwnd(),GWLP_HWNDPARENT,reinterpret_cast<LONG_PTR>(owner));
+            host=dialog.get(); scan_windows.push_back(std::move(dialog));
+        }
+        host->start_activity(chip_id,sequence,target && target->has_report(chip_id));
+        return (target?target:host)->begin_scan(chip_id,sequence);
+    } catch (CException* e) { e->Delete(); return false; }
+    catch (...) { return false; }
+}
+bool update_json_scan(const std::string& chip_id,const ScanProgress& progress) {
+    collect_closed_json_windows();
+    bool updated=false;
+    for (const auto& window:scan_windows) if (window->has_chip(chip_id)) updated=window->update_scan(chip_id,progress) || updated;
+    for (const auto& host:scan_windows) if (!host->floating()) updated=host->update_activity(chip_id,progress) || updated;
+    return updated;
+}
+bool set_json_scan_report(const std::string& chip_id,uint64_t sequence,const std::string& json) {
+    collect_closed_json_windows();
+    try {
+        bool updated=false;
+        for (const auto& window:scan_windows) if (window->has_chip(chip_id)) {
+            updated=window->set_report(chip_id,sequence,json) || updated;
+        }
+        for (const auto& host:scan_windows) if (!host->floating()) updated=host->activity_saved(chip_id,sequence) || updated;
+        return updated;
+    } catch (CException* e) { e->Delete(); }
+    catch (...) {}
+    return false;
 }
 void close_all_json_windows() {
     for (const auto& window:scan_windows) if (::IsWindow(window->GetSafeHwnd())) window->DestroyWindow();

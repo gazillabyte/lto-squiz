@@ -3,7 +3,20 @@
 #include <windows.h>
 #include <string>
 #include <cstddef>
+#include <cstdint>
 namespace squiz {
+enum class ScanStage { reading, decoding, saving, uploading, waiting_for_server, callback, complete, complete_with_errors, failed };
+COLORREF scan_stage_colour(ScanStage);
+struct ScanProgress {
+    uint64_t sequence{};
+    ScanStage stage{ScanStage::reading};
+    int percent{-1}; // -1 means indeterminate; never estimate a read/callback percentage.
+    std::wstring detail;
+};
+// UI-thread only. Updates for closed windows and obsolete scan sequences are ignored.
+bool begin_json_scan(HWND,HINSTANCE,const std::string& chip_id,uint64_t sequence);
+bool update_json_scan(const std::string& chip_id,const ScanProgress&);
+bool set_json_scan_report(const std::string& chip_id,uint64_t sequence,const std::string& json);
 void show_about_dialog(HWND,HINSTANCE);
 bool show_json_window(HWND,HINSTANCE,const std::string& filename,const std::string& json);
 void collect_closed_json_windows();

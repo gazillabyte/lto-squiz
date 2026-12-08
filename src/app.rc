@@ -1,9 +1,13 @@
 // Copyright (c) 2026 GazillaByte. SPDX-License-Identifier: MIT
 #include <windows.h>
+#include <commctrl.h>
 #include "app_resources.h"
 LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_US
 IDI_LTO_SQUIZ ICON "LTO-Squiz.ico"
 IDB_LTFS_BADGE BITMAP "LTFS-badge.bmp"
+#define MANUFACTURER_ICON(name,id,file) id ICON file
+#include "manufacturer_icons.inc"
+#undef MANUFACTURER_ICON
 
 IDD_CONNECTION DIALOGEX 0, 0, 280, 152
 STYLE DS_SETFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
@@ -24,6 +28,8 @@ CAPTION "LTO Squiz"
 FONT 9, "Segoe UI"
 BEGIN
  PUSHBUTTON "Close", IDCANCEL, 218, 261, 50, 12
+ CONTROL "", IDC_SCAN_PROGRESS, "msctls_progress32", WS_CHILD | WS_VISIBLE | PBS_MARQUEE, 7, 261, 208, 12
+ LTEXT "", IDC_SCAN_STATUS, 7, 246, 261, 12, SS_LEFTNOWORDWRAP | SS_ENDELLIPSIS | SS_NOTIFY | SS_CENTERIMAGE
 END
 
 1 VERSIONINFO
@@ -70,6 +76,23 @@ BEGIN
  IDS_CONNECTION_FOOTER "Leave the URL blank to save JSON locally. All connection values are stored in Windows Credential Manager."
  IDS_DIALOG_INIT_ERROR "The connection dialog could not be initialized."
  IDS_SCAN_TITLE "LTO Squiz"
+ IDS_SCAN_READING "Reading cartridge memory..."
+ IDS_SCAN_DECODING "Decoding cartridge memory..."
+ IDS_SCAN_SAVING "Saving JSON report..."
+ IDS_SCAN_UPLOADING "Uploading JSON..."
+ IDS_SCAN_WAITING "Waiting for server response..."
+ IDS_SCAN_CALLBACK "Processing DLL callback..."
+ IDS_SCAN_COMPLETE "Scan complete; JSON saved."
+ IDS_SCAN_DELIVERY_ERROR "Scan complete; JSON saved; delivery needs attention."
+ IDS_SCAN_FAILED "Scan failed."
+ IDS_SCAN_PREVIOUS "Previous successful scan retained."
+ IDS_SCAN_NO_DATA "Details will appear after a successful read and save."
+ IDS_SCAN_HTTP_STATUS "HTTP: %s"
+ IDS_SCAN_CALLBACK_STATUS "DLL: %s"
+ IDS_SCAN_RETAINED "Existing JSON retained."
+ IDS_SCAN_UPLOAD_SKIPPED "Connection settings could not be loaded; upload skipped."
+ IDS_SCAN_CALLBACK_OK "Succeeded."
+ IDS_SCAN_CALLBACK_FAILED "Failed. See the log for details."
  IDS_CM_TITLE "LTO Squiz [%s]"
  IDS_ABOUT_TITLE "LTO Squiz - About"
  IDS_CONNECTION_TITLE "LTO Squiz - Connection settings"
