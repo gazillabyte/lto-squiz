@@ -1,0 +1,64 @@
+name: Bug report
+description: Report a reproducible problem with LTO Squiz.
+title: "[Bug]: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Search existing issues and read the [troubleshooting guide](https://github.com/gazillabyte/lto-squiz/wiki/Troubleshooting) first.
+        **This issue will be public.** Remove credentials, private URLs and sensitive cartridge/customer identifiers from text, screenshots and logs. Use synthetic examples rather than production scan archives.
+        Report security vulnerabilities [privately](https://github.com/gazillabyte/lto-squiz/security/advisories/new).
+  - type: input
+    id: version
+    attributes:
+      label: Application version or build
+      description: Find this under Help > About. Include the commit if using your own build.
+      placeholder: "1.0.1"
+    validations:
+      required: true
+  - type: input
+    id: windows
+    attributes:
+      label: Windows version
+      placeholder: "Windows 11, version and OS build"
+    validations:
+      required: true
+  - type: input
+    id: reader
+    attributes:
+      label: Reader model and firmware
+      description: Include firmware and reader DLL version if known. Enter Not applicable for an unrelated UI or packaging problem.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: List the steps, tape generation if relevant, whether the tape stayed still and whether other chips were nearby.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+      description: Include exact error text, frequency and any effect of Check now, restarting or reconnecting.
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Sanitized diagnostics or screenshots
+      description: Open discovery log from the tray menu. Include only relevant sanitized excerpts; do not attach credentials or production scan archives.
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: Publication check
+      options:
+        - label: I have checked this report and its attachments for credentials and sensitive data.
+          required: true

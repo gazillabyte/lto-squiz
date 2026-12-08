@@ -1,0 +1,33 @@
+name: Enhancement request
+description: Propose a feature, improvement or additional reader.
+title: "[Enhancement]: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Search existing requests before opening a new one. Describe one capability per issue.
+        Read the [request guide](https://github.com/gazillabyte/lto-squiz/wiki/Bug-Reports-and-Enhancements).
+        This is public: do not attach proprietary SDKs, private vendor correspondence or sensitive data.
+  - type: textarea
+    id: task
+    attributes:
+      label: What are you trying to accomplish?
+      description: Explain the task, who would use the feature and the difficulty with the current behavior.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed behavior
+      description: Give a concrete example of how the improvement would work.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives or workarounds
+  - type: textarea
+    id: compatibility
+    attributes:
+      label: Hardware and integration considerations
+      description: Identify affected readers, JSON fields, endpoints or callbacks. For new readers include model, connection type, USB identity, firmware and publicly shareable API documentation links if available.
