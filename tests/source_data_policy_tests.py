@@ -37,6 +37,8 @@ class SourcePolicyTests(unittest.TestCase):
         self.assertFalse(policy.forbidden_content("README.md", b"# Product documentation\n"))
 
     def test_unapproved_binary(self):
+        self.assertFalse(policy.forbidden_content("assets/manufacturers/fujifilm.ico", b"ICO\0data"))
+        self.assertTrue(policy.forbidden_content("assets/manufacturers/unapproved.ico", b"ICO\0data"))
         self.assertTrue(policy.forbidden_content("notes/image.png", b"PNG\0data"))
         self.assertFalse(policy.forbidden_content("assets/LTO-Squiz.png", b"PNG\0data"))
 

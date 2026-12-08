@@ -37,7 +37,40 @@ APPROVED_IMAGES = {  # Explicitly supplied/approved for README publication.
     "docs/images/lto-squiz.png",
     "docs/images/acr122u-reader-example.png",
 }
-ASSETS = {"assets/LTFS-badge.bmp", "assets/LTO-Squiz.ico", "assets/LTO-Squiz.png"} | APPROVED_IMAGES
+# Manufacturer artwork explicitly supplied for UI use. No wildcard binary allowance.
+MANUFACTURER_ICONS = {
+    "assets/manufacturers/adic.ico",
+    "assets/manufacturers/certance.ico",
+    "assets/manufacturers/dell.ico",
+    "assets/manufacturers/emtec.ico",
+    "assets/manufacturers/exabyte.ico",
+    "assets/manufacturers/fujifilm.ico",
+    "assets/manufacturers/fujitsu.ico",
+    "assets/manufacturers/hp.ico",
+    "assets/manufacturers/hpe.ico",
+    "assets/manufacturers/ibm.ico",
+    "assets/manufacturers/imation.ico",
+    "assets/manufacturers/lenovo.ico",
+    "assets/manufacturers/maxell.ico",
+    "assets/manufacturers/nec.ico",
+    "assets/manufacturers/oracle.ico",
+    "assets/manufacturers/overland.ico",
+    "assets/manufacturers/quantegy.ico",
+    "assets/manufacturers/quantum.ico",
+    "assets/manufacturers/rps.ico",
+    "assets/manufacturers/seagate.ico",
+    "assets/manufacturers/sony.ico",
+    "assets/manufacturers/spectra.ico",
+    "assets/manufacturers/stk.ico",
+    "assets/manufacturers/storagetek.ico",
+    "assets/manufacturers/sun.ico",
+    "assets/manufacturers/tandberg.ico",
+    "assets/manufacturers/tandberg_storage.ico",
+    "assets/manufacturers/tdk.ico",
+    "assets/manufacturers/unknown.ico",
+    "assets/manufacturers/verbatim.ico",
+}
+ASSETS = {"assets/LTFS-badge.bmp", "assets/LTO-Squiz.ico", "assets/LTO-Squiz.png"} | APPROVED_IMAGES | MANUFACTURER_ICONS
 
 
 def forbidden_name(name):

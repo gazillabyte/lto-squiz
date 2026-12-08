@@ -96,6 +96,8 @@ END_MESSAGE_MAP()
 bool initialize_dialog_support(HINSTANCE instance) {
     static bool initialized = false;
     if (!initialized) {
+        INITCOMMONCONTROLSEX controls{sizeof(controls),ICC_PROGRESS_CLASS};
+        if (!InitCommonControlsEx(&controls)) return false;
         if (!AfxWinInit(instance,nullptr,GetCommandLineW(),SW_SHOWNORMAL)) return false;
         CMFCVisualManager::SetDefaultManager(RUNTIME_CLASS(CMFCVisualManagerVS2008));
         initialized = true;
