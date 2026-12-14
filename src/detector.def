@@ -5,3 +5,4 @@ EXPORTS
     detect_cm
     get_cm_info
     read_cm
+    write_cm

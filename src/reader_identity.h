@@ -1,4 +1,11 @@
 // Copyright (c) 2026 GazillaByte. SPDX-License-Identifier: MIT
+/**
+ * @file src/reader_identity.h
+ * @brief Recognize supported PC/SC USB device instance identities.
+ * @details Checks the hardware identifiers used by the reader driver rather than accepting an arbitrary reader-name substring. The predicates are side-effect free and are used before opening a hardware-specific session; they do not establish cartridge compatibility or permission to program.
+ *
+ * Declarations document caller responsibilities and ownership at the interface boundary.
+ */
 #pragma once
 #include <windows.h>
 #include <string_view>

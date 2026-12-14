@@ -1,5 +1,12 @@
 // Copyright (c) 2026 GazillaByte. SPDX-License-Identifier: MIT
-#include "cm_decode.h"
+/**
+ * @file tests/cm_decode_tests.cpp
+ * @brief Validate cm decode tests with isolated fixtures.
+ * @details Exercises synthetic golden manufacturer/status/usage and MAM pages, integrity failures, LTFS eligibility, capture identity and JSON schema preservation. Optional local diagnostic input is distinct from committed synthetic fixtures. Failures are surfaced to CTest through a nonzero process status; runtime diagnostics and generated outputs are not public source data.
+ *
+ * Implementation keeps platform/transport side effects within this layer and propagates operation failures to its caller.
+ */
+#include <squiz/decoder.hpp>
 #include "cm_page_fixtures.h"
 #include <algorithm>
 #include <fstream>
@@ -53,7 +60,7 @@ int main(int argc,char** argv) {
             require(result["tape"]["usagecount"]==(modern?"5":"7"),"Status thread count failed");
             require(!result["tape"]["cm"].contains("ltogeneration") && !result["tape"]["cm"].contains("manufacturedat") && !result["tape"]["cm"].contains("usagecount"),"Tape fields must not remain duplicated inside cm");
             if (!modern) {
-                require(result["health"]["tapealertflags"]==nlohmann::ordered_json::array({1}),"TapeAlert bit order failed");
+                require(result["health"]["tapealertflags"]==nlohmann::ordered_json::array({"read_warning"}),"TapeAlert bit order failed");
                 require(result["health"]["unloadstatus"]=="normal","Zero unload status must be preserved");
             } else require(!result.contains("health"),"Unverified modern health fields must be omitted");
             require(!result["usage"][0].contains("slot"),"Internal snapshot slots must not be serialized");

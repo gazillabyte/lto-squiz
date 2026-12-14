@@ -6,6 +6,13 @@
 *.cer
 /vcpkg_installed/
 /CMakeUserPresets.json
+*.yaml
+*.yml
+!/.github/workflows/*.yml
+!/.github/dependabot.yml
+!/.github/ISSUE_TEMPLATE/bug-report.yml
+!/.github/ISSUE_TEMPLATE/config.yml
+!/.github/ISSUE_TEMPLATE/enhancement.yml
 /docs/references/local/
 /tmp/
 /.tools/
@@ -19,6 +26,9 @@ __pycache__/
 !/CHANGELOG.md
 !/SECURITY.md
 !/callback.md
+!/cli.md
+!/cm-application-data.md
+!/libsquiz/README.md
 !/decoder.md
 !/development.md
 !/endpoint-license.md
@@ -57,6 +67,7 @@ captures/
 test-scans/
 scan-data/
 reports/
+cm-reports/
 *.bin
 *.eml
 *.ltocm
@@ -69,3 +80,8 @@ reports/
 !/vcpkg.json
 !/third_party/lto-cm-analyzer/upstream.json
 !/third_party/lto-cm-analyzer-errolt/upstream.json
+
+*.squiz
+!/docs/wiki/Desktop-Client.md
+!/docs/wiki/CLI-Client.md
+!/docs/wiki/Squiz-CM-Updates.md

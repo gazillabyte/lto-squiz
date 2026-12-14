@@ -1,37 +1,37 @@
 # Getting started
 
-## Download and install
+## Downloads for 1.0.2
 
-LTO Squiz 1.0.1 runs on Windows 10 version 2004 or later, on an x64 PC.
+Open the [1.0.2 release](https://github.com/gazillabyte/lto-squiz/releases/tag/v1.0.2). Packages are published after the Windows, Linux, Rocky/RHEL 9 and Fedora build/test jobs succeed.
 
-1. Open the [1.0.1 release](https://github.com/gazillabyte/lto-squiz/releases/tag/v1.0.1).
-2. Download `lto-squiz-1.0.1-x64.zip` and extract the **complete archive** into a folder you can access.
-3. Keep `lto-squiz.exe` and `lto-squiz-reader-worker.exe` together. Keep reader modules in the `reader-dll` subdirectory.
-4. Connect a [supported reader](Readers-and-Setup), then run `lto-squiz.exe`.
-
-The ZIP is the ready-to-run portable distribution. The release also provides SHA-256 checksums. Its MSIX is unsigned and needs an appropriate trusted signature before installation; it is intended for packaging/signing workflows.
-
-## Make your first scan
-
-1. Find LTO Squiz in the Windows notification area. You may need to open the hidden-icons arrow.
-2. Place one cartridge's CM chip over the reader antenna, keeping other cartridges and loose chips away.
-3. Leave the cartridge still while it is read. The default polling interval is five seconds; a full read takes additional time.
-4. A completion notification reports success or failure. With no upload endpoint or active callback configured, a successful scan opens the details window.
-5. Right-click the tray icon and select **Open JSON folder** to find the saved report.
-
-No server account or upload URL is required for local use. The app reads cartridge memory; it does not read the magnetic tape's files or modify the CM.
-
-## Everyday controls
-
-| Tray command | Use |
+| Download | Contents / installation |
 | --- | --- |
-| Connection settings... | Set the optional upload URL, user ID and password. |
-| Poll interval | Choose 5, 10, 20 or 30 seconds. |
-| Check now | Force a full refresh of the current tape. |
-| Open JSON folder | Open saved reports in Explorer. |
-| Open discovery log | Inspect diagnostics. |
-| Close all windows | Close result windows without exiting the tray app. |
-| Help > About... | View application, build, copyright and source details. |
-| Exit LTO Squiz | Stop scanning and close the application and result windows. |
+| `lto-squiz-1.0.2-x64.zip` | Portable Windows desktop, CLI, reader worker, reader DLLs and callback template. Extract the complete archive. |
+| `lto-squiz-1.0.2-x64.msix` | Windows package with `.squiz` file association. Unsigned; requires a trusted signature before installation. |
+| `lto-squiz-1.0.2-winget.zip` | WinGet manifest bundle referencing the matching portable ZIP. Catalog submission is separate. |
+| `lto-squiz-1.0.2-1.el9.x86_64.rpm` | CLI and man page for RHEL 9 / Rocky Linux 9. |
+| Fedora `.fc44.x86_64.rpm` and `.src.rpm` | CLI binary and source RPMs for Fedora 44. |
+| `lto-squiz-1.0.2-linux-x64.tar.gz` | Ubuntu 24.04 build with system-library dependencies; use the matching RPM on RHEL/Fedora. |
+| `SHA256SUMS.txt` | Checksums for the release packages. |
 
-Next: [Scanning and viewing results](Scanning-and-Viewing-Results).
+## Windows
+
+The desktop and CLI require Windows 10 version 2004 or later, x64. Keep `lto-squiz.exe`, `lto-squiz-cli.exe` and `lto-squiz-reader-worker.exe` in the extracted folder, with reader modules in `reader-dll`.
+
+For RFID scanning, connect a supported reader and run `lto-squiz.exe`. For tape-drive or library scanning, run `lto-squiz-cli.exe` in a terminal. Device access may require an elevated terminal; editing configuration itself does not require elevation.
+
+The WinGet ZIP contains manifests, not a second executable installer. After extracting it, a local installation can use `winget install --manifest PATH_TO_VERSION_DIRECTORY` when local manifests are enabled on the PC. The manifest directory is `manifests/g/GazillaByte/LTOSquiz/1.0.2`; the exact matching release ZIP must be publicly available. Use the portable ZIP directly if local manifests are unavailable.
+
+## RHEL / Rocky Linux 9 and Fedora
+
+Download the RPM matching your distribution, then install it with dependencies:
+
+```bash
+sudo dnf install ./lto-squiz-1.0.2-1.el9.x86_64.rpm
+lto-squiz --version
+man lto-squiz
+```
+
+For Fedora, substitute the downloaded `.fc44.x86_64.rpm`. Package installation does not scan or move cartridges. Arrange read/write device-node access to the selected generic SCSI devices; membership of the system's `tape` group is common. A new login may be needed after group changes.
+
+Continue with the [Desktop client](Desktop-Client) or [CLI client](CLI-Client).

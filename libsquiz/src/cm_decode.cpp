@@ -1,5 +1,15 @@
 // Copyright (c) 2026 GazillaByte. SPDX-License-Identifier: MIT
-#include "cm_decode.h"
+/**
+ * @file libsquiz/src/cm_decode.cpp
+ * @brief Interpret raw cartridge memory and logical SCSI MAM attributes.
+ * @details Performs bounded header/page and attribute decoding, derives tape identity/generation/usage and recognizes LTFS only from supported evidence. Missing or invalid optional values are omitted instead of invented. Shared report creation validates capture identity and includes valid Squiz application data under tape.squiz without performing hardware I/O.
+ *
+ * Implementation keeps platform/transport side effects within this layer and propagates operation failures to its caller.
+ */
+#include <squiz/decoder.hpp>
+#include <squiz/report.hpp>
+#include <squiz/application_data.hpp>
+#include "mam_fields.hpp"
 #include <algorithm>
 #include <array>
 #include <iomanip>
@@ -73,7 +83,7 @@ MamAttributes CmDecoder::parse_mam_attributes(const Bytes& data) const {
         if (data.size()-p < 5) throw std::runtime_error("Truncated MAM attribute descriptor");
         const auto id = be16(data,p), size = be16(data,p+3);
         if (size > data.size()-p-5 || attributes.count(id)) throw std::runtime_error("Invalid MAM descriptor length or duplicate ID");
-        attributes.emplace(id, MamAttribute{static_cast<uint8_t>(data[p+2]&3), Bytes(data.begin()+p+5,data.begin()+p+5+size)});
+        attributes.emplace(id, MamAttribute{static_cast<uint8_t>(data[p+2]&3), Bytes(data.begin()+p+5,data.begin()+p+5+size),bool(data[p+2]&0x80)});
         p += 5+size;
     }
     return attributes;
@@ -91,23 +101,13 @@ Json CmDecoder::decode_ltfs(const MamAttributes& a, int generation) const {
         result["isLTFS"] = name == "LTFS" || name.rfind("LTFS ",0) == 0;
         result["evidence"] = "MAM application-name marker (not a tape-index verification)";
     }
-    // The sample's 0x81 localization identifier denotes UTF-8. ASCII is also
-    // valid UTF-8; leave unsupported encodings undecoded rather than guessing.
-    auto label = a.find(0x0803), localization = a.find(0x0805);
-    if (label != a.end() && label->second.format == 2 && label->second.bytes.size() == 160 &&
-        ((localization != a.end() && localization->second.bytes == Bytes{0x81}) ||
-         (localization == a.end() && std::all_of(label->second.bytes.begin(),label->second.bytes.end(),[](uint8_t c) { return c<128; })))) {
-        auto bytes = label->second.bytes;
-        while (!bytes.empty() && bytes.back() == 0) bytes.pop_back();
-        const std::string value(bytes.begin(),bytes.end());
-        try { Json(value).dump(); result["userMediumTextLabel"] = value; } catch (...) {}
-    }
+    const auto host=detail::application_fields(a);
     auto vcr = a.find(0x0009);
     if (vcr != a.end() && vcr->second.format == 0 && !vcr->second.bytes.empty()) {
         const auto& bytes = vcr->second.bytes;
         const bool reliable = !std::all_of(bytes.begin(),bytes.end(),[](auto c){return c == 0;}) &&
             !std::all_of(bytes.begin(),bytes.end(),[](auto c){return c == 0xFF;});
-        result["volumeChangeReference"] = {{"hex",hex(bytes)},{"reliable",reliable}};
+        result["volumeChangeReference"] = {{"value",detail::decimal(bytes,0,bytes.size())},{"reliable",reliable}};
     }
     auto lock = a.find(0x1623);
     if (lock != a.end() && lock->second.format == 0 && lock->second.bytes.size() == 1) {
@@ -119,16 +119,31 @@ Json CmDecoder::decode_ltfs(const MamAttributes& a, int generation) const {
     auto vci = a.find(0x080C);
     if (vci != a.end() && vci->second.format == 0) {
         const auto& b = vci->second.bytes;
-        if (!b.empty() && b[0] <= 64 && b.size() >= size_t(1+b[0]+18)) {
+        if (!b.empty() && b.size() >= size_t(1+b[0]+18)) {
             const size_t n = b[0], p = 1+n;
             const auto length = be16(b,p+16);
             if (b.size() == p+18+length) {
-                Json value = {{"vcrHex",hex(Bytes(b.begin()+1,b.begin()+p))},
-                    {"indexGeneration",integer_string(b,p,8)},{"indexBlock",integer_string(b,p+8,8)},
-                    {"applicationSpecificHex",hex(Bytes(b.begin()+p+18,b.end()))},{"ltfsVolumeUUID",nullptr}};
+                Json value = {{"indexGeneration",integer_string(b,p,8)},{"indexBlock",integer_string(b,p+8,8)}};
+                if(n){
+                    const auto recorded=detail::decimal(b,1,n);
+                    if(result["volumeChangeReference"].is_object()){
+                        const bool matches=recorded==result["volumeChangeReference"]["value"].get<std::string>();
+                        value["changeReferenceMatches"]=matches;
+                        if(!matches)value["recordedChangeReference"]=recorded;
+                    }else value["recordedChangeReference"]=recorded;
+                }
                 if (length >= 43 && std::equal(b.begin()+p+18,b.begin()+p+22,"LTFS") && b[p+22] == 0 && b[p+59] == 0) {
                     MamAttributes candidate{{0x0820,{0,Bytes(b.begin()+p+23,b.begin()+p+59)}}};
-                    value["ltfsVolumeUUID"] = uuid(candidate,0x0820);
+                    auto recorded=uuid(candidate,0x0820);
+                    if(recorded.is_string()){
+                        auto canonical=result["volumeUUID"];
+                        if(canonical.is_string()){
+                            auto left=canonical.get<std::string>(),right=recorded.get<std::string>();
+                            for(auto* s:{&left,&right})for(auto& c:*s)if(c>='A' && c<='F')c+=char('a'-'A');
+                            value["volumeUUIDMatches"]=left==right;
+                            if(left!=right)value["recordedVolumeUUID"]=recorded;
+                        }else result["volumeUUID"]=recorded;
+                    }
                     value["acsiVersion"] = b[p+60];
                 }
                 result["volumeCoherencyInformation"] = std::move(value);
@@ -140,7 +155,9 @@ Json CmDecoder::decode_ltfs(const MamAttributes& a, int generation) const {
     // LTFS status to publish in the report or notification.
     if (generation < 5 || result["isLTFS"] != true) return nullptr;
     remove_empty(result);
-    return lowercase_keys(std::move(result));
+    auto named=lowercase_keys(std::move(result));
+    for(const auto& [key,value]:host.items())named[key]=value;
+    return named;
 }
 Json CmDecoder::decode(const Bytes& memory, const MamAttributes& supplied_attributes) const {
     if (memory.size() < 32) throw std::runtime_error("Raw CM header is incomplete");
@@ -190,19 +207,59 @@ Json CmDecoder::decode(const Bytes& memory, const MamAttributes& supplied_attrib
         if (section=="cm" || section=="manufacturer") continue;
         document[section=="usagehistory" ? "usage" : section]=std::move(value);
     }
+    auto squiz=decode_squiz_attribute(attributes);
+    if(!squiz.is_null())document["tape"]["squiz"]=std::move(squiz);
+    auto details=decode_mam_details(attributes);
+    if(document.contains("ltfs"))details.erase("application");
+    if(document.contains("usage"))details.erase("usage");
+    if(details.contains("tape") && details["tape"].contains("cm"))details["tape"]["cm"].erase("nominalcapacitybytes");
+    document.merge_patch(details);
     return document;
 }
 std::string CmDecoder::create_json(const Bytes& memory, const CmCapture& capture, const MamAttributes& attributes) const {
-    if (capture.reader_name.empty() || capture.event_id.empty() || capture.captured_at.empty())
-        throw std::runtime_error("Reader and capture metadata are required to create CM JSON");
-    const auto fields=decode(memory,attributes);
-    if (fields["tape"]["cm"]["chipid"]!=capture.expected_chip_id || fields["tape"]["cm"]["type"]!=capture.expected_type)
-        throw std::runtime_error("Raw CM header does not match the detected chip identity");
-    Json report={{"Creator","LTO Squiz"},{"schemaVersion","1.0"}};
-    if (!capture.event_id.empty()) report["eventId"]=capture.event_id;
-    if (!capture.captured_at.empty()) report["capturedAt"]=capture.captured_at;
-    if (!capture.reader_name.empty()) report["reader"]=capture.reader_name;
-    for (const auto& [section,value]:fields.items()) report[section]=value;
-    return lowercase_keys(std::move(report)).dump(2)+"\n";
+    return ReportBuilder{}.from_raw_cm(memory,capture,attributes).dump(2)+"\n";
+}
+Json CmDecoder::decode_mam_attributes(const MamAttributes& attributes) const {
+    Json tape=Json::object();
+    const auto put=[&](const char* key,uint16_t id,size_t size) {
+        const auto value=text(attributes,id,size);
+        if(value.is_string() && !value.get_ref<const std::string&>().empty()) tape[key]=value;
+    };
+    put("manufacturer",0x0400,8);
+    put("serial",0x0401,32);
+    put("manufacturedat",0x0406,8);
+    int generation{};
+    const auto density=attributes.find(0x0405);
+    if(density!=attributes.end() && density->second.format==0 && density->second.bytes.size()==1) {
+        switch(density->second.bytes[0]) {
+        case 0x40:generation=1;break;case 0x42:generation=2;break;
+        case 0x44:generation=3;break;case 0x46:generation=4;break;
+        case 0x58:generation=5;break;case 0x5A:generation=6;break;
+        case 0x5C:case 0x5D:generation=7;break; // 0x5D is LTO-7 Type M (M8).
+        case 0x5E:generation=8;break;case 0x60:generation=9;break;
+        }
+        if(generation) tape["ltogeneration"]=generation;
+    }
+    const auto count=attributes.find(0x0003);
+    if(count!=attributes.end() && count->second.format==0 && count->second.bytes.size()==8) {
+        tape["usagecount"]=integer_string(count->second.bytes,0,8);
+        tape["cm"]["usagecountsource"]="MAM 0x0003 load count";
+    }
+    Json result=Json::object();
+    if(!tape.empty()) result["tape"]=std::move(tape);
+    auto barcode=text(attributes,0x0806,32);
+    if(barcode.is_string() && !barcode.get_ref<const std::string&>().empty())
+        result["barcode"]={{"value",barcode},{"source","MAM 0x0806"}};
+    auto ltfs=decode_ltfs(attributes,generation);
+    if(!ltfs.is_null()) result["ltfs"]=std::move(ltfs);
+    auto squiz=decode_squiz_attribute(attributes);
+    if(!squiz.is_null())result["tape"]["squiz"]=std::move(squiz);
+    auto details=decode_mam_details(attributes);
+    if(result.contains("ltfs"))details.erase("application");
+    result.merge_patch(details);
+    return result;
+}
+std::string CmDecoder::create_mam_json(const MamAttributes& attributes,const CmCapture& capture) const {
+    return ReportBuilder{}.from_mam_attributes(attributes,capture).dump(2)+"\n";
 }
 }

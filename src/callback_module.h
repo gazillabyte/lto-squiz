@@ -1,4 +1,11 @@
 // Copyright (c) 2026 GazillaByte. SPDX-License-Identifier: MIT
+/**
+ * @file src/callback_module.h
+ * @brief Own the callback DLL lifecycle inside its worker process.
+ * @details Loads a callback using its documented C ABI, validates exports and marshals caller-owned JSON/message buffers. Initialization controls whether scan/shutdown callbacks are permitted; exceptions and failed callbacks become structured results instead of crossing a DLL boundary.
+ *
+ * Declarations document caller responsibilities and ownership at the interface boundary.
+ */
 #pragma once
 #include "lto_squiz_callback.h"
 #include <windows.h>

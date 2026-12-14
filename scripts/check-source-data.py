@@ -14,19 +14,23 @@ JSON_CONFIGS = {
     "third_party/lto-cm-analyzer/upstream.json",
     "third_party/lto-cm-analyzer-errolt/upstream.json",
 }
-DATA_SUFFIXES = {".bin", ".eml", ".ltocm", ".dump", ".raw", ".hex", ".log"}
+PUBLIC_YAML_CONFIGS = {
+    ".github/dependabot.yml", ".github/ISSUE_TEMPLATE/bug-report.yml",
+    ".github/ISSUE_TEMPLATE/config.yml", ".github/ISSUE_TEMPLATE/enhancement.yml",
+}
+DATA_SUFFIXES = {".squiz", ".bin", ".eml", ".ltocm", ".dump", ".raw", ".hex", ".log"}
 LOCAL_DIRS = {
     "build", "dist", "tmp", ".tools", "scans", "captures",
-    "test-scans", "scan-data", "reports", "private",
+    "test-scans", "scan-data", "reports", "cm-reports", "private",
     "vendor-relationships", "vendor-correspondence", "invitations",
 }
 PUBLIC_MARKDOWN = {
-    "README.md", "CHANGELOG.md", "SECURITY.md", "callback.md", "decoder.md", "development.md",
-    "endpoint-license.md", "reader-dll-framework.md", "veritape-reader.md",
+    "README.md", "CHANGELOG.md", "SECURITY.md", "callback.md", "cli.md", "decoder.md", "development.md",
+    "cm-application-data.md", "libsquiz/README.md", "endpoint-license.md", "reader-dll-framework.md", "veritape-reader.md",
     "docs/references/README.md", "templates/callback/README.md",
     "third_party/README.md", "third_party/lto-cm-analyzer/README.md",
     "third_party/lto-cm-analyzer-errolt/README.md",
-    "docs/wiki/Home.md", "docs/wiki/Getting-Started.md",
+    "docs/wiki/Desktop-Client.md", "docs/wiki/CLI-Client.md", "docs/wiki/Squiz-CM-Updates.md", "docs/wiki/Home.md", "docs/wiki/Getting-Started.md",
     "docs/wiki/Readers-and-Setup.md", "docs/wiki/Scanning-and-Viewing-Results.md",
     "docs/wiki/Reports-and-JSON.md", "docs/wiki/Connection-Settings-and-Uploads.md",
     "docs/wiki/Callback-Integrations.md", "docs/wiki/Troubleshooting.md",
@@ -37,7 +41,40 @@ APPROVED_IMAGES = {  # Explicitly supplied/approved for README publication.
     "docs/images/lto-squiz.png",
     "docs/images/acr122u-reader-example.png",
 }
-ASSETS = {"assets/LTFS-badge.bmp", "assets/LTO-Squiz.ico", "assets/LTO-Squiz.png"} | APPROVED_IMAGES
+# Manufacturer artwork explicitly supplied for UI use. No wildcard binary allowance.
+MANUFACTURER_ICONS = {
+    "assets/manufacturers/adic.ico",
+    "assets/manufacturers/certance.ico",
+    "assets/manufacturers/dell.ico",
+    "assets/manufacturers/emtec.ico",
+    "assets/manufacturers/exabyte.ico",
+    "assets/manufacturers/fujifilm.ico",
+    "assets/manufacturers/fujitsu.ico",
+    "assets/manufacturers/hp.ico",
+    "assets/manufacturers/hpe.ico",
+    "assets/manufacturers/ibm.ico",
+    "assets/manufacturers/imation.ico",
+    "assets/manufacturers/lenovo.ico",
+    "assets/manufacturers/maxell.ico",
+    "assets/manufacturers/nec.ico",
+    "assets/manufacturers/oracle.ico",
+    "assets/manufacturers/overland.ico",
+    "assets/manufacturers/quantegy.ico",
+    "assets/manufacturers/quantum.ico",
+    "assets/manufacturers/rps.ico",
+    "assets/manufacturers/seagate.ico",
+    "assets/manufacturers/sony.ico",
+    "assets/manufacturers/spectra.ico",
+    "assets/manufacturers/stk.ico",
+    "assets/manufacturers/storagetek.ico",
+    "assets/manufacturers/sun.ico",
+    "assets/manufacturers/tandberg.ico",
+    "assets/manufacturers/tandberg_storage.ico",
+    "assets/manufacturers/tdk.ico",
+    "assets/manufacturers/unknown.ico",
+    "assets/manufacturers/verbatim.ico",
+}
+ASSETS = {"assets/LTFS-badge.bmp", "assets/LTO-Squiz.ico", "assets/LTO-Squiz.png"} | APPROVED_IMAGES | MANUFACTURER_ICONS
 
 
 def forbidden_name(name):
@@ -50,6 +87,7 @@ def forbidden_name(name):
         or name.startswith("docs/references/local/")
         or path.suffix.lower() in DATA_SUFFIXES
         or (path.suffix.lower() == ".json" and name not in JSON_CONFIGS)
+        or (path.suffix.lower() in {".yaml", ".yml"} and name not in PUBLIC_YAML_CONFIGS and not (name.startswith(".github/workflows/") and len(path.parts) == 3))
     )
 
 

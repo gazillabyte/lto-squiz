@@ -1,4 +1,11 @@
 // Copyright (c) 2026 GazillaByte. SPDX-License-Identifier: MIT
+/**
+ * @file src/callback_module.cpp
+ * @brief Own the callback DLL lifecycle inside its worker process.
+ * @details Loads a callback using its documented C ABI, validates exports and marshals caller-owned JSON/message buffers. Initialization controls whether scan/shutdown callbacks are permitted; exceptions and failed callbacks become structured results instead of crossing a DLL boundary.
+ *
+ * Implementation keeps platform/transport side effects within this layer and propagates operation failures to its caller.
+ */
 #include "callback_module.h"
 #include <stdexcept>
 #include <utility>

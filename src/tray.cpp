@@ -1,4 +1,11 @@
 // Copyright (c) 2026 GazillaByte. SPDX-License-Identifier: MIT
+/**
+ * @file src/tray.cpp
+ * @brief Run the Windows tray scan, progress, delivery and consent workflow.
+ * @details Coordinates asynchronous readers, tabbed results, callbacks and scan notifications. The CM update menu defaults off and persists to the registry; new records prompt on the UI thread, then libsquiz plans a checked update and the DLL verifies raw programming. Errors disable further automatic CM updates, while normal read-only polling remains independent.
+ *
+ * Implementation keeps platform/transport side effects within this layer and propagates operation failures to its caller.
+ */
 #include "discovery.h"
 #include "reader_worker.h"
 #include "logging.h"
@@ -8,8 +15,11 @@
 #include "tray_commands.h"
 #include "callback_dispatcher.h"
 #include "json_dialog.h"
+#include "report_files.h"
+#include <squiz/squiz.hpp>
 #include <windows.h>
 #include <shellapi.h>
+#include <appmodel.h>
 #include <strsafe.h>
 #include <string>
 #include <future>
@@ -17,6 +27,9 @@
 #include <chrono>
 #include <atomic>
 #include <mutex>
+#include <memory>
+#include <fstream>
+#include <algorithm>
 
 namespace {
 constexpr UINT callback = WM_APP + 1;
@@ -28,6 +41,17 @@ constexpr UINT scan_command = 4;
 constexpr UINT folder_command = 5;
 constexpr UINT close_windows_command = 6;
 constexpr UINT about_command = 7;
+constexpr UINT cm_updates_command = 8;
+constexpr UINT cm_registration_message = WM_APP + 12;
+constexpr UINT cm_update_verified_message = WM_APP + 13;
+constexpr UINT start_reader_session_message = WM_APP + 14;
+constexpr UINT open_reports_message = WM_APP + 15;
+std::vector<std::filesystem::path> pending_report_paths;
+bool reader_session_started=false;
+bool file_viewer_mode=false;
+std::unique_ptr<squiz::CallbackDispatcher> owned_callbacks;
+std::atomic_bool cm_updates_enabled{false};
+struct RegistrationPrompt {std::string barcode;std::optional<std::string> result;};
 constexpr UINT poll_command_base = 100;
 constexpr UINT_PTR notification_timer = 1;
 constexpr UINT_PTR notification_watchdog = 2;
@@ -52,17 +76,54 @@ squiz::ChipTracker chip_tracker;
 std::future<squiz::Discovery> scan;
 bool scan_forced = false;
 bool manual_scan_pending = false;
-struct ScanCompletion { squiz::Delivery delivery; std::wstring summary; std::optional<squiz::Report> preview; };
+struct ScanCompletion { squiz::Delivery delivery; std::wstring summary; bool callback_failed{}; std::wstring detail; };
 squiz::CallbackDispatcher* scan_callbacks{};
-struct PendingDelivery { std::string chip_id; std::future<ScanCompletion> work; };
+struct PendingDelivery { std::string chip_id; uint64_t sequence; std::future<ScanCompletion> work; };
 std::vector<PendingDelivery> deliveries;
 std::atomic_bool closing{false};
 std::wstring delivery_message;
-std::mutex completion_messages_mutex;
-std::vector<std::wstring> completion_messages;
+struct ScanUiEvent { std::string chip_id; squiz::ScanProgress progress; std::string json; };
+std::mutex scan_events_mutex;
+std::vector<ScanUiEvent> scan_events;
+uint64_t scan_sequence{};
 bool initial_scan = true;
 
+std::wstring scan_text(UINT id) {
+    const wchar_t* text{};
+    const int length=LoadStringW(app_instance,id,reinterpret_cast<LPWSTR>(&text),0);
+    return length>0?std::wstring(text,length):std::wstring{};
+}
+void post_scan_event(const std::string& id,uint64_t sequence,squiz::ScanStage stage,int percent=-1,std::wstring detail={},std::string json={}) {
+    if (closing.load()) return;
+    std::lock_guard<std::mutex> lock(scan_events_mutex);
+    scan_events.push_back({id,{sequence,stage,percent,std::move(detail)},std::move(json)});
+}
+void collect_scan_events() {
+    std::vector<ScanUiEvent> events;
+    { std::lock_guard<std::mutex> lock(scan_events_mutex); events.swap(scan_events); }
+    for (const auto& event:events) {
+        if (!event.json.empty()) squiz::set_json_scan_report(event.chip_id,event.progress.sequence,event.json);
+        squiz::update_json_scan(event.chip_id,event.progress);
+    }
+}
+
 void trace(const std::wstring& line) { if (app_log) app_log->write(line); }
+void toggle_cm_updates(HWND window) {
+    try{const bool enabled=!cm_updates_enabled.load();squiz::save_cm_updates_enabled(enabled);cm_updates_enabled.store(enabled);
+        trace(enabled?L"User explicitly enabled Squiz CM updates.":L"User disabled Squiz CM updates.");}
+    catch(const std::exception& e){MessageBoxW(window,squiz::wide(e.what()).c_str(),scan_text(IDS_CM_UPDATE_MENU).c_str(),MB_OK|MB_ICONERROR);}
+}
+bool open_saved_reports(HWND owner,const std::vector<std::filesystem::path>& paths){
+    bool opened=false;
+    for(const auto& path:paths)try{
+        const auto report=squiz::load_saved_report(path);
+        const auto filename=report.path.filename().u8string();
+        if(!squiz::show_json_window(owner,app_instance,filename,report.json))throw std::runtime_error("Cannot display this report");
+        squiz::activate_json_window(filename);opened=true;
+        trace(L"Opened saved Squiz report: "+report.path.wstring());
+    }catch(const std::exception& e){MessageBoxW(owner,squiz::wide(e.what()).c_str(),L"LTO Squiz - Open report",MB_OK|MB_ICONERROR);}
+    return opened;
+}
 void show_result();
 void open_discovery_log(HWND window) {
     if (log_path.empty()) return;
@@ -97,14 +158,17 @@ void request_manual_scan() {
     delivery_message = L"Manual scan queued; the current tape JSON will be refreshed.";
     trace(delivery_message);
 }
+void start_reader_session(HWND window,bool discover=true){
+    if(reader_session_started)return;
+    file_viewer_mode=false;
+    owned_callbacks=std::make_unique<squiz::CallbackDispatcher>(squiz::executable_directory()/L"lto-squiz-callback.dll",&closing,trace);
+    scan_callbacks=owned_callbacks.get();reader_session_started=true;
+    SetTimer(window,poll_timer,poll_seconds*1000,nullptr);
+    if(discover)start_scan();
+}
 void collect_work(HWND window) {
     using namespace std::chrono_literals;
-    std::vector<std::wstring> ready_messages;
-    {
-        std::lock_guard<std::mutex> lock(completion_messages_mutex);
-        ready_messages.swap(completion_messages);
-    }
-    for (const auto& text : ready_messages) show_completion(window,text);
+    collect_scan_events();
     if (scan.valid() && scan.wait_for(0ms) == std::future_status::ready) {
         const bool forced = scan_forced;
         scan_forced = false;
@@ -125,22 +189,74 @@ void collect_work(HWND window) {
                 const auto id = squiz::utf8(chip);
                 trace((forced ? L"Manual refresh of CM chip " : L"New CM chip ") + std::wstring(chip) + L"; reading raw memory into the executable.");
                 delivery_message = L"Reading CM " + std::wstring(chip) + L"...";
-                auto work = std::async(std::launch::async, [target] {
+                const auto sequence=++scan_sequence;
+                if (!squiz::begin_json_scan(window,app_instance,id,sequence)) trace(L"Could not open scan progress window.");
+                auto work = std::async(std::launch::async, [target,id,sequence,window] {
                     const auto memory = squiz::read_raw_memory(target, trace);
-                    const auto report = squiz::create_report(target,memory);
+                    post_scan_event(id,sequence,squiz::ScanStage::decoding);
+                    auto report = squiz::create_report(target,memory);
+                    std::wstring cm_update_status;
+                    if(cm_updates_enabled.load() && !closing.load()){
+                        try{
+                            const auto existing=squiz::raw_squiz_payload(memory);
+                            const bool empty=existing.empty() || std::all_of(existing.begin(),existing.end(),[](uint8_t b){return b==0;});
+                            squiz::ApplicationUpdate update;
+                            bool confirm_update=false;
+                            auto body=nlohmann::ordered_json::parse(report.json);
+                            if(empty){
+                                RegistrationPrompt prompt;
+                                if(body.contains("barcode"))prompt.barcode=body["barcode"].value("value",std::string{});
+                                if(prompt.barcode.size()>10)prompt.barcode.clear();
+                                SendMessageW(window,cm_registration_message,0,reinterpret_cast<LPARAM>(&prompt));
+                                if(prompt.result){update.barcode=*prompt.result;confirm_update=true;}
+                                else cm_update_status=L"CM update skipped.";
+                            }
+                            if((!empty || update.barcode) && cm_updates_enabled.load() && !closing.load()){
+                                update.requested=true;update.last_scan=squiz::application_uuid(report.event_id);
+                                const auto now=std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+                                if(now<=0)throw std::runtime_error("A valid UTC time is required for CM updates");
+                                update.last_scan_timestamp=static_cast<uint64_t>(now);
+                                const auto plan=squiz::plan_raw_application_update(memory,update);
+                                // Preserve the before-image locally before the first programming command.
+                                const auto backup=squiz::data_directory()/L"cm-backups"/squiz::wide(report.event_id);
+                                std::filesystem::create_directories(backup);
+                                std::ofstream out(backup/L"before.bin",std::ios::binary|std::ios::trunc);
+                                out.write(reinterpret_cast<const char*>(memory.data()),static_cast<std::streamsize>(memory.size()));out.close();
+                                if(!out)throw std::runtime_error("Cannot save the CM pre-write backup");
+                                if(!cm_updates_enabled.load() || closing.load())throw std::runtime_error("CM update disabled before programming");
+                                squiz::write_raw_memory(target,plan.before,plan.after,plan.blocks,true,trace);
+                                report.json=squiz::ReportBuilder{}.from_raw_cm(plan.after,{squiz::utf8(target.reader),report.event_id,
+                                    body.at("capturedat").get<std::string>(),report.chip_id,target.cm_info->type}).dump(2)+"\n";
+                                cm_update_status=L"Squiz CM update verified.";
+                                if(confirm_update && !closing.load())PostMessageW(window,cm_update_verified_message,0,0);
+                            }
+                        }catch(...){
+                            // No automatic programming retry after an uncertain result.
+                            cm_updates_enabled.store(false);
+                            try{squiz::save_cm_updates_enabled(false);}catch(...){}
+                            trace(L"CM update failed; further automatic CM updates disabled. Inspect the cartridge and log before enabling again.");
+                            throw;
+                        }
+                    }
                     squiz::Settings settings;
                     bool settings_failed = false;
                     try { settings = squiz::load_settings(); } catch (...) { settings_failed = true; }
-                    auto summary = squiz::scan_notification(report) + L"\nJSON saved locally.";
                     bool saved = false;
-                    bool http_called = false;
                     squiz::Delivery delivered;
+                    post_scan_event(id,sequence,squiz::ScanStage::saving);
                     try {
                         delivered = squiz::deliver_report(report, settings, squiz::data_directory(), &closing,[&](const squiz::HttpRequest& request,const std::atomic_bool* cancelled) {
-                            http_called = true;
-                            return squiz::send_report(request,cancelled);
+                            post_scan_event(id,sequence,squiz::ScanStage::uploading,0);
+                            int last_percent=-1;
+                            return squiz::send_report_with_progress(request,cancelled,[&](uint64_t sent,uint64_t total) {
+                                const int percent=static_cast<int>(std::min<uint64_t>(sent,total)*100/total);
+                                if (percent==last_percent) return;
+                                last_percent=percent;
+                                post_scan_event(id,sequence,percent==100?squiz::ScanStage::waiting_for_server:squiz::ScanStage::uploading,percent==100?-1:percent);
+                            });
                         },[&] {
                             saved = true;
+                            post_scan_event(id,sequence,squiz::ScanStage::saving,-1,{},report.json);
                         });
                     } catch (...) {
                         SecureZeroMemory(settings.password.data(), settings.password.size()*sizeof(wchar_t));
@@ -148,22 +264,29 @@ void collect_work(HWND window) {
                         delivered = {false,false,L"JSON saved locally; upload failed. Check connection settings."};
                     }
                     SecureZeroMemory(settings.password.data(), settings.password.size()*sizeof(wchar_t));
-                    if (settings_failed) { delivered.success = false; delivered.message = L"JSON saved locally; upload skipped because connection settings could not be loaded."; }
+                    if (settings_failed) { delivered.success = false; delivered.message = scan_text(IDS_SCAN_UPLOAD_SKIPPED); }
                     // HTTP failure does not suppress the independent DLL hook.
                     // A missing/DUMMY DLL does not count as a scan callback.
-                    const auto dll = scan_callbacks ? scan_callbacks->notify(report.json) : squiz::CallbackResult{};
-                    summary=squiz::scan_notification(report,dll.message)+L"\nJSON saved locally.";
-                    if (!closing.load()) {
-                        std::lock_guard<std::mutex> lock(completion_messages_mutex);
-                        completion_messages.push_back(summary);
+                    squiz::CallbackResult dll;
+                    if (scan_callbacks) {
+                        post_scan_event(id,sequence,squiz::ScanStage::callback,-1,delivered.message);
+                        if (scan_callbacks->state()==squiz::CallbackState::active) dll=scan_callbacks->notify(report.json);
                     }
+                    const auto summary=squiz::scan_notification(report,dll.message)+L"\nJSON saved locally."+(cm_update_status.empty()?L"":L"\n"+cm_update_status);
                     if (dll.called && !dll.success) trace(L"DLL scan callback failed; saved JSON and HTTP result retained.");
-                    return ScanCompletion{std::move(delivered),std::move(summary),
-                        !http_called && !dll.called ? std::optional<squiz::Report>(report) : std::nullopt};
+                    std::wstring detail=delivered.message;
+                    if (dll.called) {
+                        const auto reply=scan_text(dll.success?IDS_SCAN_CALLBACK_OK:IDS_SCAN_CALLBACK_FAILED)+(dll.message.empty()?L"":L" "+squiz::wide(dll.message));
+                        auto label=scan_text(IDS_SCAN_CALLBACK_STATUS);
+                        const auto placeholder=label.find(L"%s");
+                        if (placeholder!=std::wstring::npos) label.replace(placeholder,2,reply);
+                        detail+=L"\n"+label;
+                    }
+                    return ScanCompletion{std::move(delivered),summary,dll.called && !dll.success,std::move(detail)};
                 });
-                deliveries.push_back({id,std::move(work)});
+                deliveries.push_back({id,sequence,std::move(work)});
             } else if (selected_reader.cm_status == squiz::CmStatus::detected && selected_reader.cm_info) {
-                trace(L"Same CM chip remains present; no new read event, JSON write, or upload.");
+                trace(L"Same CMID as the last scan; skipping read, save, upload and notification.");
             }
             if (forced && !changed) {
                 if (selected_reader.cm_status == squiz::CmStatus::not_detected)
@@ -197,17 +320,20 @@ void collect_work(HWND window) {
             const auto completed = it->work.get();
             delivery_message = completed.delivery.message;
             trace(delivery_message);
-            if (completed.preview && !closing.load()) {
-                const auto& report=*completed.preview;
-                trace(squiz::show_json_window(window,app_instance,report.filename,report.json)
-                    ? L"Opened nonmodal JSON property grid for "+squiz::wide(report.filename)
-                    : L"Could not open JSON property grid.");
+            if (!closing.load()) {
+                // Drain saved-report events before the terminal state; a window
+                // explicitly closed during processing must never be recreated.
+                collect_scan_events();
+                const bool failed=!completed.delivery.success || completed.callback_failed;
+                squiz::update_json_scan(it->chip_id,{it->sequence,failed?squiz::ScanStage::complete_with_errors:squiz::ScanStage::complete,100,completed.detail});
+                show_completion(window,completed.summary+(failed?L"\n"+scan_text(IDS_SCAN_DELIVERY_ERROR):L""),failed);
             }
         }
         catch (const std::exception& error) {
-            chip_tracker.read_failed(it->chip_id);
             delivery_message = L"CM read/JSON creation failed. See discovery log.";
             trace(delivery_message + L" " + squiz::wide(error.what()));
+            collect_scan_events();
+            squiz::update_json_scan(it->chip_id,{it->sequence,squiz::ScanStage::failed,100,squiz::wide(error.what())+L"\n"+scan_text(IDS_SCAN_RETAINED)});
             show_completion(window,L"Scan failed.\nChip: " + squiz::wide(it->chip_id) + L"\nCM read or JSON save failed. See discovery log.",true);
         }
         it = deliveries.erase(it);
@@ -262,14 +388,48 @@ void show_result() {
 LRESULT CALLBACK window_proc(HWND window, UINT event, WPARAM wparam, LPARAM lparam) {
     if (event == taskbar_created) { add_icon(); return 0; }
     switch (event) {
+    case open_reports_message:{
+        std::vector<std::filesystem::path> paths;paths.swap(pending_report_paths);
+        open_saved_reports(window,paths);
+        if(file_viewer_mode && !squiz::json_window_count() && pending_report_paths.empty())DestroyWindow(window);
+        return 0;
+    }
+    case start_reader_session_message:
+        try{start_reader_session(window);return TRUE;}
+        catch(const std::exception& e){trace(squiz::wide(e.what()));return FALSE;}
+    case WM_COPYDATA:{
+        const auto* packet=reinterpret_cast<const COPYDATASTRUCT*>(lparam);
+        if(!packet || packet->dwData!=squiz::report_copydata_tag)return FALSE;
+        try{auto paths=squiz::decode_report_paths(packet->lpData,packet->cbData);
+            if(pending_report_paths.size()+paths.size()>128)return FALSE;
+            pending_report_paths.insert(pending_report_paths.end(),paths.begin(),paths.end());
+            if(!PostMessageW(window,open_reports_message,0,0)){pending_report_paths.clear();return FALSE;}
+            return TRUE;}
+        catch(const std::exception& e){trace(L"Rejected file-open request: "+squiz::wide(e.what()));return FALSE;}
+    }
+    case squiz::query_cm_updates_message:
+        return cm_updates_enabled.load()?1:0;
+    case cm_update_verified_message:
+        if(!closing.load())MessageBoxW(window,scan_text(IDS_CM_UPDATED_MESSAGE).c_str(),scan_text(IDS_CM_UPDATED_TITLE).c_str(),MB_OK|MB_ICONINFORMATION);
+        return 0;
+    case squiz::toggle_cm_updates_message:
+        toggle_cm_updates(window);
+        return cm_updates_enabled.load()?1:0;
+    case cm_registration_message: {
+        auto* prompt=reinterpret_cast<RegistrationPrompt*>(lparam);
+        if(prompt && cm_updates_enabled.load() && !closing.load())prompt->result=squiz::show_cm_registration(window,app_instance,prompt->barcode);
+        return 0;
+    }
     case squiz::json_windows_changed_message:
         squiz::collect_closed_json_windows();
+        if(file_viewer_mode && !squiz::json_window_count() && pending_report_paths.empty())DestroyWindow(window);
         return 0;
     case squiz::close_all_windows_message:
         squiz::close_all_json_windows();
         trace(L"Closed all JSON windows.");
         return 0;
     case squiz::check_now_message:
+        start_reader_session(window,false);
         request_manual_scan();
         return 0;
     case discovery_ready:
@@ -313,6 +473,9 @@ LRESULT CALLBACK window_proc(HWND window, UINT event, WPARAM wparam, LPARAM lpar
             if (!delivery_message.empty()) AppendMenuW(menu, MF_STRING | MF_DISABLED, 0, delivery_message.c_str());
             AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
             AppendMenuW(menu, MF_STRING, settings_command, L"Connection settings...");
+            HMENU options=CreatePopupMenu();
+            AppendMenuW(options,MF_STRING|(cm_updates_enabled.load()?MF_CHECKED:MF_UNCHECKED),cm_updates_command,scan_text(IDS_CM_UPDATE_MENU).c_str());
+            AppendMenuW(menu,MF_POPUP,reinterpret_cast<UINT_PTR>(options),scan_text(IDS_OPTIONS_MENU).c_str());
             HMENU intervals = CreatePopupMenu();
             for (auto seconds : {5,10,20,30}) {
                 const auto label = std::to_wstring(seconds) + L" seconds";
@@ -322,7 +485,7 @@ LRESULT CALLBACK window_proc(HWND window, UINT event, WPARAM wparam, LPARAM lpar
             AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(intervals), L"Poll interval");
             AppendMenuW(menu, MF_STRING | (manual_scan_pending ? MF_GRAYED : 0), scan_command,
                 manual_scan_pending ? L"Check now (queued)" : L"Check now");
-            AppendMenuW(menu, MF_STRING, folder_command, L"Open JSON folder");
+            AppendMenuW(menu, MF_STRING, folder_command, L"Open reports folder");
             AppendMenuW(menu, MF_STRING, open_log_command, L"Open discovery log");
             AppendMenuW(menu, MF_STRING | (squiz::json_window_count() ? 0 : MF_GRAYED), close_windows_command, L"Close all windows");
             HMENU help = CreatePopupMenu();
@@ -338,7 +501,8 @@ LRESULT CALLBACK window_proc(HWND window, UINT event, WPARAM wparam, LPARAM lpar
             if (selected == open_log_command) open_discovery_log(window);
             if (selected == about_command) squiz::show_about_dialog(window, app_instance);
             if (selected == settings_command) squiz::show_connection_settings(window, app_instance);
-            if (selected == scan_command) request_manual_scan();
+            if(selected==cm_updates_command)toggle_cm_updates(window);
+            if (selected == scan_command) { start_reader_session(window,false);request_manual_scan(); }
             if (selected == close_windows_command) { squiz::close_all_json_windows(); trace(L"Closed all JSON windows."); }
             if (selected == folder_command) {
                 const auto directory = squiz::data_directory();
@@ -372,15 +536,43 @@ LRESULT CALLBACK window_proc(HWND window, UINT event, WPARAM wparam, LPARAM lpar
 }
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR arguments, int) {
     app_instance = instance;
+    if(wcscmp(arguments,L"--register-file-handler")==0){
+        try{squiz::register_squiz_handler(squiz::executable_directory()/L"lto-squiz.exe");return 0;}
+        catch(const std::exception& e){MessageBoxW(nullptr,squiz::wide(e.what()).c_str(),L"LTO Squiz - File association",MB_OK|MB_ICONERROR);return 1;}
+    }
     if (wcscmp(arguments, L"--settings") == 0) { squiz::show_connection_settings(nullptr, instance); return 0; }
+    std::vector<std::filesystem::path> paths;
+    int argc{};auto argv=CommandLineToArgvW(GetCommandLineW(),&argc);
+    if(!argv)return 1;
+    for(int i=1;i<argc;++i)paths.emplace_back(argv[i]);LocalFree(argv);
+    if(paths.size()>32){MessageBoxW(nullptr,L"Open up to 32 reports at a time.",L"LTO Squiz",MB_OK|MB_ICONERROR);return 1;}
     // One running tray process per interactive session.
     HANDLE singleton = CreateMutexW(nullptr, FALSE, L"Local\\GazillaByte.LTOSquiz.Tray.v1");
     if (!singleton) return 1;
-    if (GetLastError() == ERROR_ALREADY_EXISTS) { CloseHandle(singleton); return 0; }
+    if (GetLastError() == ERROR_ALREADY_EXISTS) {
+        try{
+            const auto text=paths.empty()?std::string{}:squiz::encode_report_paths(paths);
+            HWND existing{};for(int attempt=0;attempt<40 && !existing;++attempt){existing=FindWindowW(L"GazillaByte.LTOSquiz.Tray",nullptr);if(!existing)Sleep(50);}
+            if(!existing)throw std::runtime_error("The running LTO Squiz instance is not ready");
+            DWORD process{};GetWindowThreadProcessId(existing,&process);AllowSetForegroundWindow(process);
+            if(paths.empty()){DWORD_PTR accepted{};SendMessageTimeoutW(existing,start_reader_session_message,0,0,SMTO_ABORTIFHUNG,10000,&accepted);CloseHandle(singleton);return accepted?0:1;}
+            COPYDATASTRUCT packet{squiz::report_copydata_tag,static_cast<DWORD>(text.size()),const_cast<char*>(text.data())};DWORD_PTR accepted{};
+            if(!SendMessageTimeoutW(existing,WM_COPYDATA,0,reinterpret_cast<LPARAM>(&packet),SMTO_ABORTIFHUNG,10000,&accepted) || !accepted)
+                throw std::runtime_error("Could not open the report in the running LTO Squiz instance");
+            CloseHandle(singleton);return 0;
+        }catch(const std::exception& e){MessageBoxW(nullptr,squiz::wide(e.what()).c_str(),L"LTO Squiz - Open report",MB_OK|MB_ICONERROR);CloseHandle(singleton);return 1;}
+    }
+    file_viewer_mode=!paths.empty();
     squiz::Log log;
     app_log = &log;
     log_path = log.path().wstring();
-    log.write(L"LTO Squiz 1.0.1 launch; starting discovery.");
+    log.write(paths.empty()?L"LTO Squiz 1.0.1 launch; starting discovery.":L"LTO Squiz 1.0.1 launch; opening saved reports without scanning or delivery.");
+    try{
+        UINT32 length{};
+        if(GetCurrentPackageFullName(&length,nullptr)==APPMODEL_ERROR_NO_PACKAGE)
+            squiz::register_squiz_handler(squiz::executable_directory()/L"lto-squiz.exe");
+    }catch(const std::exception& e){log.write(L"File association registration failed: "+squiz::wide(e.what()));}
+    cm_updates_enabled.store(squiz::load_cm_updates_enabled());
     try { poll_seconds = squiz::load_settings(false).poll_seconds; }
     catch (...) { log.write(L"Settings could not be loaded; using a 5-second polling interval."); }
     taskbar_created = RegisterWindowMessageW(L"TaskbarCreated");
@@ -409,12 +601,10 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR arguments, int) {
     }
     StringCchCopyW(icon.szTip, ARRAYSIZE(icon.szTip), L"LTO Squiz");
     if (!add_icon()) { log.write(L"Failed to add notification-area icon."); DestroyWindow(window); CloseHandle(singleton); return 1; }
-    log.write(L"Polling interval: " + std::to_wstring(poll_seconds) + L" seconds.");
-    squiz::CallbackDispatcher callbacks(squiz::executable_directory()/L"lto-squiz-callback.dll",&closing,trace);
-    scan_callbacks=&callbacks;
-    SetTimer(window, poll_timer, poll_seconds*1000, nullptr);
-    SetTimer(window, completion_timer, 100, nullptr);
-    start_scan();
+    log.write(paths.empty()?L"Polling interval: "+std::to_wstring(poll_seconds)+L" seconds.":L"Saved report viewer: reader polling and delivery are disabled.");
+    SetTimer(window,completion_timer,100,nullptr);
+    if(paths.empty())start_reader_session(window);
+    else if(!open_saved_reports(window,paths))DestroyWindow(window);
     MSG event{};
     BOOL status;
     while ((status = GetMessageW(&event, nullptr, 0, 0)) > 0) {
@@ -427,7 +617,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR arguments, int) {
     if (scan.valid()) { try { scan.get(); } catch (...) {} }
     for (auto& pending : deliveries) { try { pending.work.get(); } catch (...) {} }
     selected_reader = {};
-    callbacks.close();
+    if(owned_callbacks){owned_callbacks->close();owned_callbacks.reset();}
     scan_callbacks=nullptr;
     squiz::close_all_json_windows();
     CloseHandle(singleton);

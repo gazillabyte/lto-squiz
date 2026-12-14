@@ -1,4 +1,11 @@
 // Copyright (c) 2026 GazillaByte. SPDX-License-Identifier: MIT
+/**
+ * @file src/logging.cpp
+ * @brief Write desktop discovery and operation diagnostics with spdlog.
+ * @details Locates the per-user application log and supports native Windows Unicode paths. Reader/framework and host code submit human-readable lifecycle and failure messages. Logs are runtime/private evidence and must not be added to the public source repository.
+ *
+ * Implementation keeps platform/transport side effects within this layer and propagates operation failures to its caller.
+ */
 #include "logging.h"
 #include <windows.h>
 #include <shlobj.h>
@@ -22,7 +29,7 @@ Log::Log(const std::filesystem::path& directory) noexcept {
         auto sink = std::make_shared<spdlog::sinks::rotating_file_sink_mt>(
             path_.wstring(), 1024 * 1024, 3);
         logger_ = std::make_shared<spdlog::logger>("lto-squiz", std::move(sink));
-        logger_->set_pattern("[%Y-%m-%d %H:%M:%S.%e %z] [pid %P] [%l] %v");
+        logger_->set_pattern("[%Y-%m-%d %H:%M:%S %z] [pid %P] [%l] %v");
         logger_->flush_on(spdlog::level::info);
     } catch (...) {
         OutputDebugStringW(L"LTO Squiz: could not open discovery log.\n");

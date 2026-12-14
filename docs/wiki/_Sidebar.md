@@ -1,6 +1,9 @@
 **[LTO Squiz user guide](Home)**
 
 - [Getting started](Getting-Started)
+- [Desktop client](Desktop-Client)
+- [Windows/Linux CLI](CLI-Client)
+- [Optional CM updates](Squiz-CM-Updates)
 - [Readers and setup](Readers-and-Setup)
 - [Scanning and viewing results](Scanning-and-Viewing-Results)
 - [Reports and JSON](Reports-and-JSON)

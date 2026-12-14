@@ -1,4 +1,11 @@
 // Copyright (c) 2026 GazillaByte. SPDX-License-Identifier: MIT
+/**
+ * @file src/connection_store.cpp
+ * @brief Migrate and persist upload connection records in Windows Credential Manager.
+ * @details Stores endpoint, user ID and password together in a versioned credential blob and scrubs temporary secret buffers. Legacy settings are migrated through injectable credential access so tests can avoid the real vault. Polling preferences and CM-write consent do not share this secret-storage record.
+ *
+ * Implementation keeps platform/transport side effects within this layer and propagates operation failures to its caller.
+ */
 #include "connection_store.h"
 #include <windows.h>
 #include <wincred.h>

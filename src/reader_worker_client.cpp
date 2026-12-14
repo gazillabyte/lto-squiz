@@ -1,4 +1,11 @@
 // Copyright (c) 2026 GazillaByte. SPDX-License-Identifier: MIT
+/**
+ * @file src/reader_worker_client.cpp
+ * @brief Marshal reader operations to an isolated child process.
+ * @details Validates returned discovery and raw-memory identity, translates worker errors and provides bounded calls. Programming requires explicit permission plus a selected chip and is not cancelled midway by the normal closing flag; errors are propagated without automatic replay of the write request.
+ *
+ * Implementation keeps platform/transport side effects within this layer and propagates operation failures to its caller.
+ */
 #include "reader_worker.h"
 #include "reader_worker_protocol.h"
 #include "worker_process.h"
@@ -38,6 +45,16 @@ std::vector<uint8_t> ReaderWorker::read(const Discovery& selected,const Diagnost
     if (memory.size()<32 || memory.size()>65536 || !std::equal(info.serial,info.serial+4,memory.begin()))
         throw std::runtime_error("Invalid raw memory from reader worker");
     return memory;
+}
+
+void ReaderWorker::write(const Discovery& selected,const std::vector<uint8_t>& before,const std::vector<uint8_t>& after,
+    const std::vector<uint16_t>& blocks,bool requested,const DiagnosticSink& sink){
+    if(!requested || !selected.cm_info)throw std::runtime_error("CM programming requires explicit permission and identity");
+    const auto& info=*selected.cm_info;
+    const auto response=impl_->process.call({{"op","write"},{"requested",true},{"reader",utf8(selected.reader)},
+        {"type",info.type},{"serial",std::vector<uint8_t>(info.serial,info.serial+4)},
+        {"before",before},{"after",after},{"blocks",blocks}},std::chrono::milliseconds(180000),sink,true);
+    check_response(response);
 }
 Discovery discover_isolated(const std::filesystem::path& directory,const DiagnosticSink& sink,ReaderWorkerOptions options) {
     try {

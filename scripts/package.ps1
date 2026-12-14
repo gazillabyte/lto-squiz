@@ -16,11 +16,17 @@ $stage = Join-Path $outputPath ('stage-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $stage | Out-Null
 & cmake --install $buildPath --config Release --prefix $stage
 if ($LASTEXITCODE -ne 0) { throw 'CMake install failed. Build Release first.' }
+$version = (Get-Content -LiteralPath (Join-Path $projectRoot 'vcpkg.json') -Raw | ConvertFrom-Json).'version-semver'
+if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'Expected a three-part release version.' }
+$portable = Join-Path $outputPath "lto-squiz-$version-x64.zip"
+Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $portable -Force
+& (Join-Path $PSScriptRoot 'package-winget.ps1') -Archive $portable -OutputDirectory (Join-Path $outputPath 'winget')
 Copy-Item -LiteralPath (Join-Path $projectRoot 'packaging\AppxManifest.xml') -Destination $stage
 $manifestPath = Join-Path $stage 'AppxManifest.xml'
 [xml]$manifest = Get-Content -LiteralPath $manifestPath -Raw
 $manifest.Package.Identity.Name = $IdentityName
 $manifest.Package.Identity.Publisher = $Publisher
+$manifest.Package.Identity.Version = "$version.0"
 $manifest.Save($manifestPath)
 
 # Scale the supplied app artwork for the MSIX logo sizes.
@@ -52,7 +58,7 @@ $makeAppx = Get-ChildItem -LiteralPath $sdkRoot -Directory |
     ForEach-Object { Join-Path $_.FullName 'x64\makeappx.exe' } |
     Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
 if (-not $makeAppx) { throw 'Windows SDK makeappx.exe was not found.' }
-$package = Join-Path $outputPath 'lto-squiz-1.0.1-x64.msix'
+$package = Join-Path $outputPath "lto-squiz-$version-x64.msix"
 & $makeAppx pack /d $stage /p $package /o
 if ($LASTEXITCODE -ne 0) { throw 'MSIX packaging failed.' }
 Write-Output "Unsigned package: $package"

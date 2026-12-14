@@ -1,0 +1,22 @@
+# Copyright (c) 2026 GazillaByte. SPDX-License-Identifier: MIT
+PROJECT_NAME           = "LTO Squiz"
+PROJECT_BRIEF          = "Portable CM interpretation and explicitly enabled Squiz updates"
+OUTPUT_DIRECTORY       = build/doxygen
+INPUT                  = src include libsquiz/include libsquiz/src libsquiz/tests tests templates
+FILE_PATTERNS          = *.cpp *.h *.hpp
+RECURSIVE              = YES
+EXTRACT_ALL            = YES
+EXTRACT_PRIVATE        = NO
+EXTRACT_STATIC         = YES
+FULL_PATH_NAMES        = YES
+STRIP_FROM_PATH        = .
+SOURCE_BROWSER         = YES
+INLINE_SOURCES         = NO
+GENERATE_HTML          = YES
+GENERATE_LATEX         = NO
+HAVE_DOT               = NO
+QUIET                  = YES
+WARN_IF_UNDOCUMENTED   = NO
+WARN_IF_DOC_ERROR      = YES
+WARN_LOGFILE           = build/doxygen/warnings.txt
+USE_MDFILE_AS_MAINPAGE  =

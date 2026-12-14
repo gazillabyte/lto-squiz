@@ -1,4 +1,11 @@
 // Copyright (c) 2026 GazillaByte. SPDX-License-Identifier: MIT
+/**
+ * @file src/veritape_protocol.cpp
+ * @brief Encode and validate the VeriTape serial reader protocol.
+ * @details Checks frame structure, echoed block identity, CRC-A and bounded chip geometry for identification and complete raw reads. Extended addressing is modeled explicitly instead of truncating block numbers. This protocol layer does not interpret MAM/application data or issue cartridge programming commands.
+ *
+ * Implementation keeps platform/transport side effects within this layer and propagates operation failures to its caller.
+ */
 #include "veritape_protocol.h"
 #include <boost/crc.hpp>
 #include <algorithm>

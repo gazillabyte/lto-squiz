@@ -1,4 +1,11 @@
 // Copyright (c) 2026 GazillaByte. SPDX-License-Identifier: MIT
+/**
+ * @file tests/discovery_tests.cpp
+ * @brief Validate discovery tests with isolated fixtures.
+ * @details Loads temporary synthetic detector DLLs to verify malformed/missing exports, discovery continuation and CM status handling without physical readers. Failures are surfaced to CTest through a nonzero process status; runtime diagnostics and generated outputs are not public source data.
+ *
+ * Implementation keeps platform/transport side effects within this layer and propagates operation failures to its caller.
+ */
 #include "discovery.h"
 #include "logging.h"
 #include "reader_identity.h"

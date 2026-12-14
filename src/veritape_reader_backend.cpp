@@ -1,4 +1,11 @@
 // Copyright (c) 2026 GazillaByte. SPDX-License-Identifier: MIT
+/**
+ * @file src/veritape_reader_backend.cpp
+ * @brief Discover and operate VeriTape-compatible serial readers.
+ * @details Enumerates candidate COM devices, performs bounded protocol identification and retains the matched session. Full reads use the shared VeriTape frame decoder and recheck identity; reader close releases the port. Cartridge programming is unsupported by this backend and must not be inferred from successful reads.
+ *
+ * Implementation keeps platform/transport side effects within this layer and propagates operation failures to its caller.
+ */
 #include <initguid.h>
 #include "reader_backend.h"
 #include "veritape_protocol.h"

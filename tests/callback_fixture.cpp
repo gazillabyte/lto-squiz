@@ -1,4 +1,11 @@
 // Copyright (c) 2026 GazillaByte. SPDX-License-Identifier: MIT
+/**
+ * @file tests/callback_fixture.cpp
+ * @brief Validate callback fixture with isolated fixtures.
+ * @details Builds selectable synthetic callback modes to test lifecycle and worker containment; fixture modes deliberately model failures and are never shipped as production integrations. Failures are surfaced to CTest through a nonzero process status; runtime diagnostics and generated outputs are not public source data.
+ *
+ * Implementation keeps platform/transport side effects within this layer and propagates operation failures to its caller.
+ */
 #include "lto_squiz_callback.h"
 #include <windows.h>
 #include <string>

@@ -1,4 +1,11 @@
 // Copyright (c) 2026 GazillaByte. SPDX-License-Identifier: MIT
+/**
+ * @file src/reader_worker.h
+ * @brief Expose the isolated reader worker client and timeout settings.
+ * @details Owns a child process instead of loading third-party reader DLLs into the tray process. Discovery, polling, raw reads and explicit raw writes marshal bounded protocol messages. Process lifetime and closing behavior are controlled independently of CM interpretation.
+ *
+ * Declarations document caller responsibilities and ownership at the interface boundary.
+ */
 #pragma once
 #include "discovery.h"
 #include <atomic>
@@ -19,6 +26,8 @@ public:
     ~ReaderWorker();
     Discovery discover(const std::filesystem::path&, const DiagnosticSink&);
     Discovery poll(const DiagnosticSink&);
+    void write(const Discovery&,const std::vector<uint8_t>&,const std::vector<uint8_t>&,
+        const std::vector<uint16_t>&,bool,const DiagnosticSink&);
     std::vector<uint8_t> read(const Discovery&, const DiagnosticSink&);
 };
 Discovery discover_isolated(const std::filesystem::path&, const DiagnosticSink& = {}, ReaderWorkerOptions = {});

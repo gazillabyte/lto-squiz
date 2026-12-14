@@ -4,6 +4,8 @@ Version 1.0. Copyright (c) 2026 GazillaByte. This specification is licensed unde
 
 ## Client behavior
 
+The development tape-drive CLI described in [cli.md](cli.md) uses the same HTTPS POST, Basic authentication, `Idempotency-Key` and `X-File-Name` contract. It takes connection settings from command-line options/environment variables rather than the tray app's Windows credential record. It saves the report before attempting HTTP delivery and makes no request when no endpoint is supplied. Standard drive commands do not normally expose the RFID chip ID: drive reports omit unavailable fields and use a safe cartridge-serial filename with a stable UUID suffix, or an event-UUID filename when the serial is unavailable. Endpoints accepting CLI reports must not require an eight-digit chip ID or filename. Their `source.transport` is `scsi-mam`; optional library source fields identify the changer, original storage element and selected drive element. The shared schema version remains 1.0; these are optional fields.
+
 The optional local DLL callback and the nonmodal viewer fallback are specified in [callback.md](callback.md). They use the same saved UTF-8 JSON. An HTTP failure does not suppress the DLL callback; the HTTP contract below is unchanged.
 
 The user configures an endpoint URL, user ID, and password in the tray menu's Connection settings grid. The endpoint must use HTTPS. All three values are stored together in Windows Credential Manager under `GazillaByte.LTOSquiz.Upload.Connection`. The plaintext settings file contains only preferences such as polling interval. Legacy URL/user ID settings and the old password credential are migrated on load; plaintext fields and the obsolete credential are removed only after the new protected record has been written. Passwords are never included in cartridge JSON files or logs.
@@ -12,7 +14,7 @@ The default polling interval is five seconds. The tray menu offers 5, 10, 20, or
 
 The user's **Check now** command explicitly requests a new full read/report for the current tape, even with an unchanged chip ID. It creates a new event UUID and capture time, replaces the local chip-ID file after successful reading, and submits it once when an endpoint is configured. Requests during existing work are coalesced into one queued refresh. Failed manual checks retain the previous JSON and display an explanatory notification.
 
-Each read event creates `<CMChipID>.json` in `%LOCALAPPDATA%\GazillaByte\LTO Squiz`. For example, `01020304.json`. A later read of the same chip replaces that local file. The chip ID is eight uppercase hexadecimal characters representing the four serial-number bytes in RF response order, with no spaces. It is not reversed to express the little-endian serial as an integer.
+Each read event creates `<CMChipID>.squiz` in `%LOCALAPPDATA%\GazillaByte\LTO Squiz`. For example, `01020304.squiz`. A later read of the same chip replaces that local file. The chip ID is eight uppercase hexadecimal characters representing the four serial-number bytes in RF response order, with no spaces. It is not reversed to express the little-endian serial as an integer.
 
 If the endpoint is blank, the file is saved locally and **no HTTP request is made**. When an endpoint is configured, each new event is submitted once in the background. Failed uploads retain the local file; this version does not automatically retry or resend historical files when an endpoint is configured later.
 
@@ -26,7 +28,7 @@ Send an HTTPS `POST` to the exact configured URL, using HTTP Basic authenticatio
 | `Content-Type` | `application/json` |
 | `Accept` | `application/json` |
 | `Idempotency-Key` | The event's UUID, matching `eventid` |
-| `X-File-Name` | `<CMChipID>.json` |
+| `X-File-Name` | `<CMChipID>.squiz` |
 | `User-Agent` | `LTO-Squiz/1.0.1` |
 
 The request body is the UTF-8 JSON file content, not multipart form data. Connection timeout: 10 seconds. Total request timeout: 30 seconds. Uploads must not block the polling loop or tray UI.
@@ -85,7 +87,7 @@ All JSON keys use lowercase letters, including nested fields and hexadecimal att
 | `usage` | Array of checked usage snapshots in page-ID order. Internal slot numbers are omitted. |
 | `usage[].drive` | Available drive `id` and `manufacturer` for that snapshot. The recorded ID is not guaranteed to be the physical drive serial number. |
 | `usage[].stats` | The item's thread count, data sets read/written, retry/error counters, and suspended-write counters. Do not sum cumulative snapshots together. |
-| `health.tapealertflagshex`, `health.tapealertflags` | Available raw 64-bit TapeAlert bitmap and list of set flag numbers (1Ã¢â‚¬â€œ64). |
+| `health.tapealertclear`, `health.tapealertflags`, `health.tapealertsource` | Named TapeAlert conditions and their source. Raw bitmaps are omitted. |
 | `health.unloadstatuscode`, `health.unloadstatus` | Available numeric last-unload code and recognized description. |
 | `ltfs.eligible` | True when a known generation is at least LTO-5 and LTFS data is present. |
 | `ltfs.isltfs` | True when the LTFS application-name marker is present. This does not verify the tape index. |
@@ -102,11 +104,11 @@ The entire `ltfs` section is omitted when generation is below 5 or unknown, or n
 | `0x0800` | `applicationvendor` | 8-byte ASCII; software vendor, separate from cartridge manufacturer. |
 | `0x0801` | `applicationname` | 32-byte ASCII; LTFS marker for eligible generations. |
 | `0x0802` | `applicationversion` | 8-byte ASCII. |
-| `0x0803` | `usermediumtextlabel` | 160-byte text; UTF-8 localization (`0x0805 = 0x81`) supported. |
+| `0x0803` | `usermediumtextlabel` | 160-byte text; ASCII, UTF-8 and UCS-2BE localization supported. |
 | `0x0806` | `barcode.value`, `barcode.source` | 32-byte ASCII, source `MAM 0x0806`. |
 | `0x080B` | `applicationformatversion` | 16-byte ASCII. |
-| `0x0009` | `volumechangereference` | Hex bytes and reliability flag; all-zero/all-FF values are unreliable. |
-| `0x080C` | `volumecoherencyinformation` | VCR, index generation, index block, application-specific bytes, validated LTFS UUID/version where present. VCI is partition-specific. |
+| `0x0009` | `volumechangereference` | Lossless decimal identifier and reliability flag; all-zero/all-FF values are unreliable. |
+| `0x080C` | `volumecoherencyinformation` | Named index generation/block, ACSI version, change-reference/UUID comparisons and conflicting recorded values. VCI is partition-specific. |
 | `0x0820` | `volumeuuid` | Validated 36-character UUID. |
 | `0x0821` | `mediapooluuid` | Validated 36-character UUID. |
 | `0x1623` | `volumelockstate` | Numeric code and decoded meaning. |
@@ -122,3 +124,43 @@ The endpoint should authenticate the user, validate the schema and chip-ID filen
 This document specifies the interface. It does not implement or deploy the receiving service.
 
 Raw MAM attribute bytes are used internally for decoding and are not included as a `mam` section in the upload/report JSON. Decoded LTFS fields remain available.
+
+## Named MAM forensic fields
+
+Interpretation is implemented once in `libsquiz`, for both Windows desktop/RFID and Windows/Linux CLI reports. Transports supply attributes or raw bytes; writers do not decode them. No generic attribute dump or application-specific hex payload is emitted.
+
+For LTFS, `ltfs` includes populated application vendor/name/version/format version, localized medium label, `mamwrittenat`, `owninghost`, `mediapoolname` and `mediapooladditionalinfo`. Non-LTFS host metadata uses one `application` object instead. MAM date/time is application-supplied `YYYY-MM-DDTHH:MM`, without invented seconds or timezone. Valid 24:00 end-of-day notation is preserved. Invalid/empty dates and unsupported encodings are omitted. ASCII (including explicit localization zero), UTF-8 and UCS-2BE are supported. Media-pool name and bracketed additional information are separated according to LTFS 2.5.1 section F.4.1.1; additional information remains text unless its producer's format is documented.
+
+`ltfs.volumechangereference` has a lossless decimal `value` and reliability indicator. `ltfs.volumecoherencyinformation` names `indexgeneration`, `indexblock`, `acsiversion`, and `changereferencematches`/`volumeuuidmatches` where independently comparable. The canonical UUID is `ltfs.volumeuuid`, sourced from attribute 0x0820 or LTFS ACSI when 0x0820 is unavailable. Matching UUIDs/references are not repeated in VCI. Disagreements remain as `recordedvolumeuuid`/`recordedchangereference`. Successful decoding alone does not verify the tape index. Old `applicationspecifichex`, `vcrhex` and duplicate `ltfsvolumeuuid` fields are no longer emitted.
+
+| JSON path | Meaning |
+|---|---|
+| `tape.capacity.partition` | Logical partition for a single supplied attribute map. CLI collection discovers available partitions and instead uses `tape.partitions[]`, each with its actual `partition` number and `capacity` object. |
+| `tape.capacity.maximumbytes`, `remainingbytes`, `usedbytes` | Native partition capacity, converted from MAM MiB to bytes. Used is derived only when remaining does not exceed maximum. These are not file-size totals or necessarily whole-cartridge capacity. |
+| `tape.capacity.measurementsconsistent` | False when remaining exceeds maximum; both source values are retained. |
+| `tape.activity.lifetimewrittenbytes`, `lifetimereadbytes` | Lifetime transferred medium bytes after drive compression, including repeated access. |
+| `tape.activity.lastmountwrittenbytes`, `lastmountreadbytes` | Transferred bytes for the current/last load, after compression. |
+| `tape.cm.availablebytes`, `nominalcapacitybytes` | Cartridge-memory capacity, separate from tape storage. Raw header capacity is not duplicated. |
+| `tape.initializationcount` | Medium initialization count. |
+| `tape.lengthmetres`, `widthtenthmillimetres` | Recorded physical dimensions with explicit units. |
+| `tape.mediumtype` | Named data/cleaning/WORM type. Unknown values use only `mediumtypecode`. |
+| `tape.maximumcleaningcycles` | Cleaning-cartridge limit, only for cleaning media. |
+| `usage[].mountsago`, `usage[].drive` | Recent-load drive identities. Offsets preserve gaps; no timestamps are invented. Richer raw mount snapshots take precedence. |
+| `health.tapealertclear`, `tapealertflags`, `tapealertsource` | Named alert conditions and provenance. MAM 0x0002 represents previous-load flags. A clear bitmap is not proof that all tape data is readable. |
+
+64-bit byte counters remain decimal strings to avoid consumer precision loss; the desktop groups them with commas. Unsupported, malformed and overflowed measurements are omitted; valid zero values remain. LTFS and Squiz are decoded independently. File counts, file types, individual file dates and logical file-size totals are not inferred from MAM; they require an index or catalogue.
+
+When several partition maps are supplied, libsquiz emits capacity and LTFS `volumecoherencyinformation` inside each `tape.partitions[]` entry, omitting the corresponding singular fields to avoid duplication. Partition-specific fields are never inherited from another partition. The CLI uses READ ATTRIBUTE partition-list discovery and reads each partition while the cartridge remains loaded. Drives that explicitly reject partition-list discovery fall back to partition zero; that fallback cannot establish whole-cartridge capacity.
+
+### Vendor extensions
+
+`vendor.attributes` contains nonempty private MAM extensions with IDs at or above `0x1000`, excluding the separately handled LTFS lock (`0x1623`) and Squiz record (`0x1700`). This section is built in libsquiz for both raw/supplemental MAM and SCSI inputs. It is omitted when no eligible fields are present. RFID layouts without a verified logical attribute format do not acquire speculative vendor decoding.
+
+Unknown entries use lowercase hexadecimal ID keys, for example `vendor.attributes["0x1401"]`. Each entry records `format`, `bytecount` and `readonly`. Valid ASCII or supported localized text also has `value`. Undocumented binary values are not hex dumped or interpreted as arbitrary counters, dates or strings. An attribute does not automatically carry its field name or establish which backup product wrote it.
+
+When SCSI inquiry identifies the drive vendor as IBM and the descriptor has the documented format/length, known keys include `uniquecartridgeidentity` (`0x1000`, metadata only), `alternateuniquecartridgeidentity` (`0x1001`, metadata only), `mediumoptimizationneeded` (`0x1010`, boolean), `mediumoptimizationversion` (`0x1011`, integer) and `totaltapemotionmetres` (`0x1100`, lossless decimal string). Named entries include `attributeid`. These mappings follow IBM GA32-0928-05 section 6.5.2.5; names are not inferred solely from numeric IDs on unrelated drives. No NetBackup-specific binary layout is assumed.
+
+In multi-partition reports, identical attributes present in every partition appear once in root `vendor`. Values which differ or occur only in some partitions appear in their respective `tape.partitions[].vendor` sections. Standard metadata, LTFS and Squiz fields are not repeated in vendor extensions.
+
+
+Report filenames and the `X-File-Name` header now use `.squiz` in desktop and CLI writers. This changes the document extension only; serialization, UTF-8 encoding, JSON schema, callback stream bytes and HTTP `Content-Type: application/json` remain unchanged.

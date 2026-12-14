@@ -1,4 +1,11 @@
 // Copyright (c) 2026 GazillaByte. SPDX-License-Identifier: MIT
+/**
+ * @file src/callback_dispatcher.cpp
+ * @brief Dispatch optional vendor callbacks through isolated worker processes.
+ * @details Keeps reader scanning independent of vendor initialization, scan notifications and shutdown. Callback results and optional UTF-8 replies are returned to the host; dummy or unavailable modules do not count as completed scan processing.
+ *
+ * Implementation keeps platform/transport side effects within this layer and propagates operation failures to its caller.
+ */
 #include "callback_dispatcher.h"
 #include "worker_process.h"
 #include "reader_worker_protocol.h"

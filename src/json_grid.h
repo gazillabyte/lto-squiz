@@ -1,4 +1,11 @@
 // Copyright (c) 2026 GazillaByte. SPDX-License-Identifier: MIT
+/**
+ * @file src/json_grid.h
+ * @brief Convert report JSON into display-only property-grid nodes.
+ * @details Preserves the report schema while deriving human-readable values, numeric grouping, mount labels and LTFS indicators. JSON traversal does not access devices or alter cartridge data; UI controls consume the resulting tree and resource-backed labels/descriptions.
+ *
+ * Declarations document caller responsibilities and ownership at the interface boundary.
+ */
 #pragma once
 #include <string>
 #include <vector>

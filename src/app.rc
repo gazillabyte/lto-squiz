@@ -1,9 +1,13 @@
 // Copyright (c) 2026 GazillaByte. SPDX-License-Identifier: MIT
 #include <windows.h>
+#include <commctrl.h>
 #include "app_resources.h"
 LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_US
 IDI_LTO_SQUIZ ICON "LTO-Squiz.ico"
 IDB_LTFS_BADGE BITMAP "LTFS-badge.bmp"
+#define MANUFACTURER_ICON(name,id,file) id ICON file
+#include "manufacturer_icons.inc"
+#undef MANUFACTURER_ICON
 
 IDD_CONNECTION DIALOGEX 0, 0, 280, 152
 STYLE DS_SETFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
@@ -24,11 +28,13 @@ CAPTION "LTO Squiz"
 FONT 9, "Segoe UI"
 BEGIN
  PUSHBUTTON "Close", IDCANCEL, 218, 261, 50, 12
+ CONTROL "", IDC_SCAN_PROGRESS, "msctls_progress32", WS_CHILD | WS_VISIBLE | PBS_MARQUEE, 7, 261, 208, 12
+ LTEXT "", IDC_SCAN_STATUS, 7, 246, 261, 12, SS_LEFTNOWORDWRAP | SS_ENDELLIPSIS | SS_NOTIFY | SS_CENTERIMAGE
 END
 
 1 VERSIONINFO
-FILEVERSION 1,0,1,0
-PRODUCTVERSION 1,0,1,0
+FILEVERSION 1,0,2,0
+PRODUCTVERSION 1,0,2,0
 FILETYPE VFT_APP
 BEGIN
  BLOCK "StringFileInfo"
@@ -37,10 +43,10 @@ BEGIN
   BEGIN
    VALUE "CompanyName", "GazillaByte\0"
    VALUE "FileDescription", "LTO Squiz RFID reader discovery\0"
-   VALUE "FileVersion", "1.0.1\0"
+   VALUE "FileVersion", "1.0.2\0"
    VALUE "LegalCopyright", "Copyright (c) 2026 GazillaByte\0"
    VALUE "ProductName", "LTO Squiz\0"
-   VALUE "ProductVersion", "1.0.1\0"
+   VALUE "ProductVersion", "1.0.2\0"
   END
  END
  BLOCK "VarFileInfo"
@@ -70,6 +76,23 @@ BEGIN
  IDS_CONNECTION_FOOTER "Leave the URL blank to save JSON locally. All connection values are stored in Windows Credential Manager."
  IDS_DIALOG_INIT_ERROR "The connection dialog could not be initialized."
  IDS_SCAN_TITLE "LTO Squiz"
+ IDS_SCAN_READING "Reading cartridge memory..."
+ IDS_SCAN_DECODING "Decoding cartridge memory..."
+ IDS_SCAN_SAVING "Saving JSON report..."
+ IDS_SCAN_UPLOADING "Uploading JSON..."
+ IDS_SCAN_WAITING "Waiting for server response..."
+ IDS_SCAN_CALLBACK "Processing DLL callback..."
+ IDS_SCAN_COMPLETE "Scan complete; JSON saved."
+ IDS_SCAN_DELIVERY_ERROR "Scan complete; JSON saved; delivery needs attention."
+ IDS_SCAN_FAILED "Scan failed."
+ IDS_SCAN_PREVIOUS "Previous successful scan retained."
+ IDS_SCAN_NO_DATA "Details will appear after a successful read and save."
+ IDS_SCAN_HTTP_STATUS "HTTP: %s"
+ IDS_SCAN_CALLBACK_STATUS "DLL: %s"
+ IDS_SCAN_RETAINED "Existing JSON retained."
+ IDS_SCAN_UPLOAD_SKIPPED "Connection settings could not be loaded; upload skipped."
+ IDS_SCAN_CALLBACK_OK "Succeeded."
+ IDS_SCAN_CALLBACK_FAILED "Failed. See the log for details."
  IDS_CM_TITLE "LTO Squiz [%s]"
  IDS_ABOUT_TITLE "LTO Squiz - About"
  IDS_CONNECTION_TITLE "LTO Squiz - Connection settings"
@@ -160,7 +183,7 @@ BEGIN
  3074 "TapeAlert Flags (Hex)"
  3075 "Raw TapeAlert flags in hexadecimal."
  3076 "TapeAlert Flags"
- 3077 "Active TapeAlert flag numbers."
+ 3077 "Named active TapeAlert conditions; unrecognized flags retain their numeric identifier in the name."
  3078 "Unload Status Code"
  3079 "Numeric cartridge unload status."
  3080 "Unload Status"
@@ -229,6 +252,10 @@ BEGIN
  BEGIN
   MENUITEM "&Detach current tab", ID_SCAN_DETACH
  END
+ POPUP "&Options"
+ BEGIN
+  MENUITEM "Update Squiz CM user data", ID_OPTIONS_CM_UPDATES
+ END
  POPUP "&Help"
  BEGIN
   MENUITEM "&About...", ID_HELP_ABOUT
@@ -255,4 +282,136 @@ BEGIN
  3149 "Volume UUID embedded in the LTFS coherency record."
  3150 "ACSI Version"
  3151 "Version of the LTFS application client-specific coherency information."
+END
+
+IDD_CM_REGISTRATION DIALOGEX 0, 0, 280, 124
+STYLE DS_SETFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "LTO Squiz - Initialize Squiz data"
+FONT 9, "Segoe UI"
+BEGIN
+ CONTROL "", IDC_CM_REGISTRATION_GRID, "Static", SS_BLACKFRAME, 7, 7, 266, 92
+ DEFPUSHBUTTON "OK", IDOK, 167, 105, 50, 12
+ PUSHBUTTON "Cancel", IDCANCEL, 223, 105, 50, 12
+END
+STRINGTABLE
+BEGIN
+ IDS_CM_UPDATE_MENU "Update Squiz CM user data"
+ IDS_OPTIONS_MENU "&Options"
+ IDS_SAVED_REPORT "Saved report opened. No reader scan or upload was started."
+ IDS_CM_UPDATED_TITLE "LTO Squiz - CM update"
+ IDS_CM_UPDATED_MESSAGE "Squiz CM data was updated and verified."
+ IDS_CM_REGISTRATION_TITLE "LTO Squiz - Initialize Squiz data"
+ IDS_CM_BARCODE_LABEL "Barcode"
+ IDS_CM_BARCODE_HELP "Optional barcode, up to 10 printable ASCII characters. OK writes Squiz data on this cartridge. Cancel leaves it unchanged."
+ IDS_CM_WRITE "OK"
+ IDS_CM_CANCEL "Cancel"
+ IDS_CM_UNASSIGNED "Unassigned"
+ IDS_CM_OWNER_LABEL "Owner UUID"
+ IDS_CM_RESELLER_LABEL "Reseller UUID"
+ IDS_CM_ORDER_LABEL "Purchase order UUID"
+ IDS_CM_UUID_HELP "Unassigned until the UUID registration and sharing mechanism is defined. Existing registration values are preserved."
+END
+
+STRINGTABLE
+BEGIN
+ 3450 "Squiz"
+ 3451 "Validated Squiz application data from private MAM attribute 0x1700."
+ 3452 "Version"
+ 3453 "Squiz application-data schema version."
+ 3454 "Update Counter"
+ 3455 "Number of successfully encoded Squiz updates on this cartridge."
+ 3456 "Owner UUID"
+ 3457 "Owner registration identifier, if assigned."
+ 3458 "Reseller UUID"
+ 3459 "Reseller registration identifier, if assigned."
+ 3460 "Purchase Order UUID"
+ 3461 "Purchase order registration identifier, if assigned."
+ 3462 "Dispatch Timestamp"
+ 3463 "Dispatch time in UTC Unix epoch seconds, if assigned."
+ 3464 "Last Scan UUID"
+ 3465 "Identifier of the most recent Squiz scan recorded on the CM."
+ 3466 "Last Scan Timestamp"
+ 3467 "Last Squiz scan time in UTC Unix epoch seconds."
+END
+
+STRINGTABLE
+BEGIN
+ 4000 "Application"
+ 4001 "Application-supplied MAM metadata. LTFS application fields are shown once in the LTFS section."
+ 4002 "MAM Written At"
+ 4003 "Application-supplied date/time of the last MAM write, to minute precision. No timezone was recorded; this is not a verified backup timestamp."
+ 4004 "Owning Host"
+ 4005 "Host name recorded by the application in MAM attribute 0x0807."
+ 4006 "Media Pool Name"
+ 4007 "Optional media-pool name from MAM attribute 0x0808."
+ 4008 "Media Pool Additional Information"
+ 4009 "Application-specific text from the bracketed portion of the media-pool MAM attribute; no unverified content-type interpretation is made."
+ 4010 "Capacity"
+ 4011 "Native capacity of the explicitly identified logical partition. This is not a total of logical file sizes."
+ 4012 "Partition"
+ 4013 "Logical partition number associated with this capacity measurement. Current CM collection reads partition zero."
+ 4014 "Maximum Bytes"
+ 4015 "Maximum native capacity of the reported partition, converted from MiB to bytes."
+ 4016 "Remaining Bytes"
+ 4017 "Remaining native capacity of the reported partition, in bytes."
+ 4018 "Used Bytes"
+ 4019 "Maximum minus remaining partition capacity, when both values are valid; not the sum of file sizes."
+ 4020 "Activity"
+ 4021 "Drive-maintained transferred-data counters. Lifetime totals include repeated writes and reads and do not describe current occupied space."
+ 4022 "Lifetime Written Bytes"
+ 4023 "Bytes written over the medium lifetime, after drive compression."
+ 4024 "Lifetime Read Bytes"
+ 4025 "Bytes read over the medium lifetime, after drive compression."
+ 4026 "Current/Last Mount Written Bytes"
+ 4027 "Bytes written during the current or most recent load, after drive compression."
+ 4028 "Current/Last Mount Read Bytes"
+ 4029 "Bytes read during the current or most recent load, after drive compression."
+ 4030 "Available CM Bytes"
+ 4031 "Space available for application attributes in cartridge memory, not tape storage."
+ 4032 "Initialization Count"
+ 4033 "Drive-reported number of medium initializations."
+ 4034 "Tape Length (Metres)"
+ 4035 "Medium length recorded in MAM, in metres."
+ 4036 "Tape Width (Tenths of Millimetres)"
+ 4037 "Medium width recorded in MAM, in units of 0.1 millimetre."
+ 4038 "Medium Type"
+ 4039 "Named medium type: data, cleaning or WORM."
+ 4040 "Medium Type Code"
+ 4041 "Unrecognized medium type identifier; no unsupported interpretation is invented."
+ 4042 "Maximum Cleaning Cycles"
+ 4043 "Maximum allowed cleaning cycles, when the medium is identified as a cleaning cartridge."
+ 4044 "Mounts Ago"
+ 4045 "Number of loads before the latest recorded drive entry. Gaps are preserved; these entries have no recorded timestamps."
+ 4046 "TapeAlert Clear"
+ 4047 "True when the available TapeAlert bitmap has no flags set. It does not prove that all tape data is readable."
+ 4048 "TapeAlert Source"
+ 4049 "Origin and temporal meaning of the decoded TapeAlert flags."
+ 4050 "Change Reference Matches"
+ 4051 "Whether the reference saved in this coherency record equals the current MAM volume change reference."
+ 4052 "Recorded Change Reference"
+ 4053 "The coherency record reference, retained when different from the current reference or when no current value is available."
+ 4054 "Volume UUID Matches"
+ 4055 "Whether the UUID saved in the coherency record matches the independent medium UUID attribute."
+ 4056 "Recorded Volume UUID"
+ 4057 "A differing UUID retained from the coherency record for forensic comparison."
+ 4058 "Measurements Consistent"
+ 4059 "False when remaining capacity exceeds maximum capacity. Source measurements are retained for forensic inspection."
+ 4060 "Vendor"
+ 4061 "Additional private MAM extensions exposed by the reader. Vendor identity is not inferred from a text label."
+ 4062 "Attributes"
+ 4063 "Vendor/private attributes keyed by documented names where verified, otherwise their attribute IDs."
+ 4064 "Attribute ID"
+ 4065 "SCSI MAM attribute identifier associated with this documented field."
+ 4066 "Read Only"
+ 4067 "Whether the drive marks this MAM attribute as read only."
+ 4068 "Unique Cartridge Identity"
+ 4069 "IBM vendor attribute 0x1000. The binary identity is listed by metadata until its internal layout can be decoded."
+ 4070 "Alternate Unique Cartridge Identity"
+ 4071 "IBM vendor attribute 0x1001. The binary identity is listed by metadata until its internal layout can be decoded."
+ 4072 "Medium Optimization Needed"
+ 4073 "Whether the IBM drive reports that this cartridge requires medium optimization."
+ 4074 "Medium Optimization Version"
+ 4075 "The optimization version reported by the IBM drive for this cartridge."
+ 4076 "Total Tape Motion (Metres)"
+ 4077 "Total medium motion reported by the IBM drive, in metres."
 END

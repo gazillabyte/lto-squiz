@@ -1,0 +1,208 @@
+.\" Copyright (c) 2026 GazillaByte. SPDX-License-Identifier: MIT
+.TH LTO-SQUIZ 1 "2026-12-13" "LTO Squiz @PROJECT_VERSION@" "User Commands"
+.SH NAME
+lto-squiz \- read LTO cartridge memory, scan tape libraries and create JSON reports
+.SH SYNOPSIS
+.B lto-squiz
+.RB [ \-v | \-\-verbose ]
+.br
+.B lto-squiz
+.RB [ \-v | \-\-verbose ]
+.BI \-c " configuration.yaml"
+.br
+.B lto-squiz
+.RB { \-h | \-\-help | \-\-version }
+.SH DESCRIPTION
+LTO Squiz reads logical Medium Auxiliary Memory (MAM) through a stand-alone
+tape drive or a medium changer and one or more tape drives.
+It interprets supported identity, usage and LTFS attributes using libsquiz,
+saves UTF-8 JSON, and optionally sends the report to an HTTPS endpoint.
+.PP
+With no configuration path, an interactive curses helper discovers devices,
+collects settings, displays a review, and asks where to save YAML.
+Arrow keys select choices, Space selects multiple drives, Enter accepts and
+Escape cancels. Saving configuration does not start a scan.
+.PP
+With a configuration path, the scanner reads matching already-loaded tapes,
+or cycles matching storage cartridges through the selected library drives.
+It verifies cartridge return before saving/uploading the report or moving on.
+Import/export elements are not traversed.
+.SH OPTIONS
+.TP
+.BR \-c " " PATH
+Run noninteractively using the specified YAML configuration.
+.TP
+.BR \-v , " " \-\-verbose
+Include drive and changer identities, inventory entries, selected cartridges,
+read-buffer sizes and report delivery stages in diagnostic output.
+For each successfully interpreted CM read, print whether LTFS is detected and
+whether valid Squiz CM application data is present.
+This describes the data read before an optional Squiz update.
+Missing evidence is reported as not detected. Verbosity does not enable writes.
+.TP
+.BR \-h , " " \-\-help
+Show command-line help and exit.
+.TP
+.B \-\-version
+Print the application version and exit.
+.SH CONFIGURATION
+The configuration version is 1. Unknown or duplicate keys are rejected.
+Report, log and CA paths are relative to the YAML file's directory.
+The following example is entirely synthetic; use the helper to discover real
+devices and verify library mappings.
+.PP
+.nf
+version: 1
+changer: /dev/sg-changer-example
+read_only: true
+move_media: true
+allow_full_load: false
+allow_startup_unload: false
+drives:
+  - device: /dev/sg-drive-example
+    element: 256
+    confirmed_mapping: true
+barcode_filter: '!(CLN*)*'
+output_dir: cm-reports
+log_file: ''
+timeout: 300
+transport_element: -1
+continue_on_error: false
+http:
+  url: ''
+  user: ''
+  password_env: LTO_SQUIZ_PASSWORD
+  ca_bundle: ''
+.fi
+.TP
+.B changer
+Generic SCSI changer device. Omit or leave empty for stand-alone drives.
+.TP
+.B drives
+One or more generic SCSI drive paths. Library entries also need distinct drive
+element addresses and verified or explicitly confirmed mappings.
+Selected drives take turns; robotics are serialized.
+.TP
+.B barcode_filter
+Default is * (all labels). Supports fnmatch-style wildcards; the whole-label
+exclusions !(CLN*) and !(CLN*)* skip labels beginning with CLN.
+This is not a complete Bash extglob interpreter. Cleaning cartridges and
+incompatible media should be excluded.
+.TP
+.B read_only
+Defaults true: do not write Squiz user data to CM.
+Loading, unloading, moving and reading cartridges remain allowed.
+Explicit false enables verified Squiz updates in private binary attribute
+0x1700. It never permits writing backup data on magnetic tape.
+.TP
+.B allow_full_load
+Defaults false, including when omitted. CM-only access is attempted first.
+Explicit true permits normal full header loading if CM-only capabilities are
+unavailable; fallback is logged and can alter mount counts/recent-drive history.
+This does not enable Squiz CM user-data writes. Temporary autoload settings are
+restored. With permission off, unsupported capabilities fail before movement;
+unexpected threading stops after safe return. Malformed replies, hardware
+failures and uncertain restoration are not treated as permission to load.
+Header-load logs distinguish observed threading, verified unthreaded CM-only
+reads and unknown status; internal header reads are not separately observable.
+.TP
+.B cm_update.barcode
+Optional stand-alone Squiz barcode patch, up to ten printable ASCII bytes.
+Library setup does not ask for a shared barcode; library configurations ignore
+this field. With updates enabled, the scanner fills an empty Squiz barcode from
+that cartridge's physical/MAM barcode and preserves existing nonempty values. An explicitly empty value clears the Squiz barcode.
+This setting does not enable writing by itself.
+.TP
+.B move_media
+Defaults true. False limits collection to matching already-loaded tapes,
+independently of CM update permission.
+.TP
+.B allow_startup_unload
+Defaults false. Explicit true allows an already-loaded tape to be returned to
+an empty accessible storage slot, preferring its reported original slot.
+The scanner does not override reservations or removal protection.
+.TP
+.B transport_element
+Robot element address; -1 automatically selects the sole empty transport.
+.TP
+.B timeout
+Operation timeout, from 1 to 3600 seconds; default 300.
+.TP
+.B continue_on_error
+Continue after recovered read/update/delivery failures only after the cartridge
+has been safely returned. Uncertain movement always stops the scan.
+.TP
+.BR output_dir , " " log_file
+Local JSON directory (default cm-reports) and optional diagnostic log.
+.TP
+.B http
+Optional HTTPS URL, user ID, password environment-variable name and CA bundle.
+An empty URL means no upload. TLS certificates are verified; passwords are
+never stored in YAML. Reports are saved before upload.
+.SH CM UPDATES
+Squiz updates require explicit read_only: false. The scanner compares fresh
+cartridge identity and attributes, writes only its private 128-byte SQIZ record,
+and verifies the result. Foreign, corrupt, unsupported or read-only records are
+not replaced. Existing registration UUIDs are preserved. Library updates occur
+while the cartridge is loaded, before unload/return.
+.PP
+Programming errors are not automatically retried or rolled back.
+The private attribute requires compatible drive firmware.
+Ownership-name, reseller-name and purchase-order UUID mapping is not defined.
+.SH DEVICE ACCESS
+Use generic SCSI devices such as /dev/sgN, not rewinding tape nodes, for the
+configured transport. The user needs access to the selected drive/changer;
+membership in the tape group is a common configuration.
+The scanner holds cooperating-process locks and owned SCSI reservations for
+movement/update operations. Coordinate with backup jobs and other initiators.
+.SH ENVIRONMENT
+.TP
+.B LTO_SQUIZ_PASSWORD
+Default environment variable containing the HTTPS Basic authentication password.
+The configuration can select another variable name with http.password_env.
+.SH EXIT STATUS
+.TP
+.B 0
+Successful setup, help/version or completed scan.
+.TP
+.B 1
+Configuration, device, scan, update, persistence or other operation failure.
+.TP
+.B 2
+Command-line parsing error.
+.TP
+.B 3
+Stand-alone upload failed after the JSON was saved. During library traversal,
+delivery failures may be reported as scan errors instead.
+.TP
+.B 4
+One or more scan operations failed while continuation was enabled.
+.TP
+.B 130
+An interrupted operation reported cancellation. The scanner attempts safe
+return after a verified owned library move before stopping.
+.SH EXAMPLES
+.nf
+lto-squiz
+lto-squiz -c ./scanner.yaml
+lto-squiz --verbose -c ./scanner.yaml
+tar -cf /dev/nst0 ./backup-data
+lto-squiz -v -c ./already-loaded.yaml
+.fi
+.PP
+The tar example is a separate user operation. Configure stand-alone operation
+or move_media: false to read an already-loaded tape without library cycling.
+Do not run Squiz concurrently with tar on the same drive.
+.SH FILES
+Generated YAML, logs, JSON and CM data can identify cartridges and systems.
+Keep them outside the public source repository and redact them before sharing.
+.SH COPYRIGHT
+Copyright (c) 2026 GazillaByte. MIT license.
+.SH SEE ALSO
+.BR tar (1),
+.BR lsscsi (8),
+.BR sg_read_attr (8)
+.PP
+https://github.com/gazillabyte/lto-squiz
+.br
+https://ltosquiz.app

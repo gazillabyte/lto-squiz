@@ -1,4 +1,11 @@
 // Copyright (c) 2026 GazillaByte. SPDX-License-Identifier: MIT
+/**
+ * @file src/worker_process.cpp
+ * @brief Contain reader/callback processes with bounded Windows IPC.
+ * @details Owns process handles, shared mappings, request/response events and a kill-on-close job. Calls are serialized and checked for timeout, cancellation and child exit. Failed or timed-out programming requests are not replayed; a child lifetime boundary cannot provide atomic EEPROM rollback.
+ *
+ * Implementation keeps platform/transport side effects within this layer and propagates operation failures to its caller.
+ */
 #include "worker_process.h"
 #include "reader_worker_protocol.h"
 #include <mutex>

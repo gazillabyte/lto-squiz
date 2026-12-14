@@ -1,4 +1,11 @@
 // Copyright (c) 2026 GazillaByte. SPDX-License-Identifier: MIT
+/**
+ * @file src/reader_connection.cpp
+ * @brief Manage exclusive reader sessions and deterministic release.
+ * @details Encapsulates connection/reconnection transitions behind injectable platform calls. Session begin/end hooks suspend and restore firmware polling, while transport faults invalidate retained handles. Tests can reproduce access and cleanup failures without opening a physical reader.
+ *
+ * Implementation keeps platform/transport side effects within this layer and propagates operation failures to its caller.
+ */
 #include "reader_connection.h"
 #include <utility>
 namespace squiz {

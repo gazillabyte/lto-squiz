@@ -1,4 +1,11 @@
 // Copyright (c) 2026 GazillaByte. SPDX-License-Identifier: MIT
+/**
+ * @file tests/worker_fixture.cpp
+ * @brief Validate worker fixture with isolated fixtures.
+ * @details Implements selectable synthetic reader failure/hang/lifetime modes for worker-process containment tests and uses only fixture-owned identity data. Failures are surfaced to CTest through a nonzero process status; runtime diagnostics and generated outputs are not public source data.
+ *
+ * Implementation keeps platform/transport side effects within this layer and propagates operation failures to its caller.
+ */
 #include "lto_squiz_detector.h"
 #include <windows.h>
 #include <algorithm>

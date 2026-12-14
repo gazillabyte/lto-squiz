@@ -14,10 +14,15 @@ Configured uploads use HTTPS with certificate and hostname validation and HTTP B
 
 ## Downloads and DLLs
 
-Use the [official repository and releases](https://github.com/gazillabyte/lto-squiz/releases). Compare download checksums with `SHA256SUMS.txt`; checksums establish file consistency, not publisher identity or a code signature. The 1.0.1 MSIX is unsigned and needs appropriate signing before installation.
+Use the [official repository and releases](https://github.com/gazillabyte/lto-squiz/releases). Compare download checksums with `SHA256SUMS.txt`; checksums establish file consistency, not publisher identity or a code signature. The 1.0.2 MSIX is unsigned and needs appropriate signing before installation.
 
 Reader and callback DLLs execute native code with your Windows user's permissions. Use trusted modules. A separate worker provides fault containment, not a security sandbox.
 
 ## Report a security issue
 
 Follow [SECURITY.md](https://github.com/gazillabyte/lto-squiz/blob/main/SECURITY.md) for supported versions and private reporting. Avoid public exploit details or sensitive data in issues or wiki edits.
+
+
+## CLI configuration and updates
+
+CLI YAML contains device paths, endpoint URL and user ID; protect it as operational configuration. Passwords are supplied through the named environment variable, never saved in YAML. Local reports/logs are not encrypted. Optional Squiz CM updates leave persistent scan metadata and require explicit permission; see [CM updates](Squiz-CM-Updates).
