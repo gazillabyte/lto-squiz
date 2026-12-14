@@ -2,6 +2,10 @@
 
 ## 1.0.2 — 2026-12-14
 
+- Refresh the feature/extensibility README with the approved affordable-reader image and publish a product wiki covering setup, scanning, saved reports, integrations, privacy, troubleshooting and bug/enhancement requests. Add SECURITY.md and private vulnerability reporting instructions.
+- Configure weekly Dependabot updates for vcpkg and GitHub Actions, add structured bug/enhancement issue forms, and pin workflow actions to reviewed commits.
+- Keep vendor invitations/correspondence, local configuration, captured scans and generated reports out of commits through ignore rules, source-data checks and pre-commit/pre-push hooks.
+
 - Fix Fedora container checkout ownership checks before source-policy validation and RPM creation.
 - Publish updated desktop and CLI wiki guides, versioned Windows ZIP/MSIX/WinGet bundles, and RHEL/Rocky 9 and Fedora CLI RPMs. Tagged releases are published only after all build and test jobs succeed.
 
