@@ -2,6 +2,7 @@
 
 ## 1.0.2 — 2026-12-14
 
+- Fix Fedora container checkout ownership checks before source-policy validation and RPM creation.
 - Publish updated desktop and CLI wiki guides, versioned Windows ZIP/MSIX/WinGet bundles, and RHEL/Rocky 9 and Fedora CLI RPMs. Tagged releases are published only after all build and test jobs succeed.
 
 - Save desktop and Windows/Linux CLI reports as `.squiz` documents (UTF-8 JSON). Add per-user Windows and MSIX associations, bounded read-only file loading, Unicode paths and forwarding to the existing desktop instance. Opening saved files never initiates reader scans, CM writes, callbacks or HTTP.
