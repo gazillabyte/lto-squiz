@@ -1,4 +1,11 @@
 // Copyright (c) 2026 GazillaByte. SPDX-License-Identifier: MIT
+/**
+ * @file tests/json_grid_tests.cpp
+ * @brief Validate json grid tests with isolated fixtures.
+ * @details Checks JSON traversal, presentation-only number grouping, mount labels and LTFS indicators using synthetic reports; no live cartridge data is loaded. Failures are surfaced to CTest through a nonzero process status; runtime diagnostics and generated outputs are not public source data.
+ *
+ * Implementation keeps platform/transport side effects within this layer and propagates operation failures to its caller.
+ */
 #include "json_grid.h"
 #include "manufacturer_icons.h"
 #include "app_resources.h"
@@ -33,6 +40,10 @@ int main() {
         require(mounts[1].children[0].mount_number==5 && mounts[1].children[1].mount_number==4 && mounts[1].children[2].mount_number==3,"Mount numbering failed");
         const auto zero=squiz::json_grid_nodes(R"({"tape":{"usagecount":0},"usage":[{},{}]})");
         require(zero[1].children[0].mount_number==0 && !zero[1].children[1].mount_number,"Mount numbering underflowed");
+        const auto gaps=squiz::json_grid_nodes(R"({"tape":{"usagecount":"12"},"usage":[{"mountsago":0},{"mountsago":2}]})");
+        require(gaps[1].children[0].mount_number==12 && gaps[1].children[1].mount_number==10,"MAM drive-history gaps lost in mount labels");
+        const auto bytes=squiz::json_grid_nodes(R"({"tape":{"capacity":{"maximumbytes":"104857600"}}})");
+        require(squiz::json_grid_display_value(bytes[0].children[0].children[0])=="104,857,600","String byte counters were not grouped");
         for (const auto* count:{"null","-1","1.5","\"18446744073709551616\"","\"unknown\""}) {
             const auto invalid=squiz::json_grid_nodes(std::string("{\"tape\":{\"usagecount\":")+count+"},\"usage\":[{}]}");
             require(!invalid[1].children[0].mount_number,"Invalid mount count accepted");

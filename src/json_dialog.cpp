@@ -1,4 +1,11 @@
 // Copyright (c) 2026 GazillaByte. SPDX-License-Identifier: MIT
+/**
+ * @file src/json_dialog.cpp
+ * @brief Manage modeless tabbed and detached cartridge-detail windows.
+ * @details Owns property-grid controls, localized field descriptions, manufacturer artwork and LTFS tab markers. Tabs can detach without destroying the empty host; progress remains with the host. Window tracking supports close-all and orderly application shutdown while retaining completed reports during refresh.
+ *
+ * Implementation keeps platform/transport side effects within this layer and propagates operation failures to its caller.
+ */
 #include <afxwin.h>
 #include <afxdialogex.h>
 #include <afxole.h>
@@ -7,6 +14,7 @@
 #include "dialog_style.h"
 #include <filesystem>
 #include "json_dialog.h"
+#include <squiz/report.hpp>
 #include "json_grid.h"
 #include "manufacturer_icons.h"
 #include "settings_dialog.h"
@@ -191,6 +199,7 @@ class JsonDialog final : public CDialogEx {
         case ScanStage::complete_with_errors: label=IDS_SCAN_DELIVERY_ERROR; break;
         case ScanStage::failed: label=IDS_SCAN_FAILED; break;
         }
+        if(!activity_ && !progress.sequence && has_report)label=IDS_SAVED_REPORT;
         CString status=dialog_string(label);
         if (activity_) status=CString(wide(activity_->chip_id).c_str())+L": "+status;
         if (progress.percent>=0 && progress.stage==ScanStage::uploading) {
@@ -276,7 +285,7 @@ public:
         const QuietTabSelection quiet;
         const auto nodes=pending?std::vector<JsonGridNode>{}:json_grid_nodes(json);
         const bool ltfs=json_grid_is_ltfs(nodes);
-        const auto chip_id=std::filesystem::path(filename).stem().string();
+        const auto chip_id=std::filesystem::u8path(filename).stem().u8string();
         auto existing=std::find_if(pages_.begin(),pages_.end(),[&](const auto& page) { return page.chip_id==chip_id; });
         size_t index=static_cast<size_t>(existing-pages_.begin());
         if (existing==pages_.end()) {
@@ -308,7 +317,7 @@ public:
     bool begin_scan(const std::string& id,uint64_t sequence) {
         const QuietTabSelection quiet;
         const bool existed=has_chip(id);
-        if (!existed && !add_scan(id+".json",{},true,true)) return false;
+        if (!existed && !add_scan(id+report_file_extension,{},true,true)) return false;
         for (auto& page:pages_) if (page.chip_id==id) {
             if (!existed) page.has_report=false;
             page.previous_report=page.has_report;
@@ -328,7 +337,7 @@ public:
     }
     bool set_report(const std::string& id,uint64_t sequence,const std::string& json) {
         for (const auto& page:pages_) if (page.chip_id==id && page.progress.sequence==sequence)
-            return add_scan(id+".json",json,false);
+            return add_scan(id+report_file_extension,json,false);
         return false;
     }
     bool has_report(const std::string& id) const {
@@ -376,6 +385,22 @@ public:
     }
     afx_msg void OnClose() { DestroyWindow(); }
     afx_msg void OnAbout() { show_about_dialog(GetSafeHwnd(),AfxGetInstanceHandle()); }
+    void refresh_cm_menu(CMenu* menu) {
+        if(!menu)return;
+        const bool available=::IsWindow(owner_)!=FALSE;
+        const bool enabled=available && ::SendMessageW(owner_,query_cm_updates_message,0,0)!=0;
+        menu->ModifyMenu(ID_OPTIONS_CM_UPDATES,MF_BYCOMMAND|MF_STRING,ID_OPTIONS_CM_UPDATES,dialog_string(IDS_CM_UPDATE_MENU));
+        menu->CheckMenuItem(ID_OPTIONS_CM_UPDATES,MF_BYCOMMAND|(enabled?MF_CHECKED:MF_UNCHECKED));
+        menu->EnableMenuItem(ID_OPTIONS_CM_UPDATES,MF_BYCOMMAND|(available?MF_ENABLED:MF_GRAYED));
+    }
+    afx_msg void OnCmUpdates() {
+        if(::IsWindow(owner_))::SendMessageW(owner_,toggle_cm_updates_message,0,0);
+        refresh_cm_menu(GetMenu());
+    }
+    afx_msg void OnInitMenuPopup(CMenu* menu,UINT index,BOOL system) {
+        CDialogEx::OnInitMenuPopup(menu,index,system);
+        if(!system)refresh_cm_menu(menu);
+    }
     afx_msg LRESULT OnTearOff(WPARAM index,LPARAM coordinates) {
         detach_page(*this,static_cast<size_t>(index),CPoint(static_cast<short>(LOWORD(coordinates)),static_cast<short>(HIWORD(coordinates)))); return 0;
     }
@@ -428,6 +453,8 @@ BEGIN_MESSAGE_MAP(JsonDialog,CDialogEx)
     ON_COMMAND(ID_SCAN_DETACH, &JsonDialog::OnDetach)
     ON_MESSAGE(tear_off_message, &JsonDialog::OnTearOff)
     ON_COMMAND(ID_HELP_ABOUT, &JsonDialog::OnAbout)
+    ON_COMMAND(ID_OPTIONS_CM_UPDATES, &JsonDialog::OnCmUpdates)
+    ON_WM_INITMENUPOPUP()
     ON_REGISTERED_MESSAGE(AFX_WM_CHANGE_ACTIVE_TAB, &JsonDialog::OnTabChanged)
     ON_WM_CLOSE()
     ON_WM_SIZE()
@@ -500,7 +527,7 @@ bool show_json_window(HWND owner,HINSTANCE instance,const std::string& filename,
     if (!initialize_dialog_support(instance)) return false;
     collect_closed_json_windows();
     try {
-        const auto chip_id=std::filesystem::path(filename).stem().string();
+        const auto chip_id=std::filesystem::u8path(filename).stem().u8string();
         for (const auto& window:scan_windows) if (window->has_chip(chip_id)) return window->add_scan(filename,json);
         for (const auto& window:scan_windows) if (!window->floating()) return window->add_scan(filename,json);
         auto dialog=std::make_unique<JsonDialog>(owner);
@@ -510,6 +537,12 @@ bool show_json_window(HWND owner,HINSTANCE instance,const std::string& filename,
         scan_windows.push_back(std::move(dialog)); return true;
     } catch (CException* e) { e->Delete(); return false; }
     catch (...) { return false; }
+}
+void activate_json_window(const std::string& filename){
+    const auto id=std::filesystem::u8path(filename).stem().u8string();
+    for(const auto& window:scan_windows)if(window->has_chip(id)){
+        window->ShowWindow(SW_RESTORE);window->SetForegroundWindow();return;
+    }
 }
 bool begin_json_scan(HWND owner,HINSTANCE instance,const std::string& chip_id,uint64_t sequence) {
     if (!sequence || chip_id.size()!=8 || chip_id.find_first_not_of("0123456789ABCDEF")!=std::string::npos || !initialize_dialog_support(instance)) return false;

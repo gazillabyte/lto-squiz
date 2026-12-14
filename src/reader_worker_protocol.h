@@ -1,4 +1,11 @@
 // Copyright (c) 2026 GazillaByte. SPDX-License-Identifier: MIT
+/**
+ * @file src/reader_worker_protocol.h
+ * @brief Define bounded shared-memory messages and reader serialization.
+ * @details Uses versioned JSON envelopes inside fixed-size request/response slots and validates message lengths before parsing/copying. Handle/view wrappers release Windows resources. This internal IPC protocol is distinct from the public reader DLL C ABI and the on-cartridge Squiz schema.
+ *
+ * Declarations document caller responsibilities and ownership at the interface boundary.
+ */
 #pragma once
 #include "discovery.h"
 #include <windows.h>

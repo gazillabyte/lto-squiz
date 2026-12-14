@@ -1,4 +1,11 @@
 // Copyright (c) 2026 GazillaByte. SPDX-License-Identifier: MIT
+/**
+ * @file tests/callback_tests.cpp
+ * @brief Validate callback tests with isolated fixtures.
+ * @details Loads explicitly built callback fixtures in contained workers to exercise initialization, dummy behavior, replies, failure and timeout cleanup without production vendor DLLs. Failures are surfaced to CTest through a nonzero process status; runtime diagnostics and generated outputs are not public source data.
+ *
+ * Implementation keeps platform/transport side effects within this layer and propagates operation failures to its caller.
+ */
 #include "callback_dispatcher.h"
 #include <windows.h>
 #include <fstream>

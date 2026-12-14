@@ -1,0 +1,26 @@
+# Optional Squiz CM user-data updates
+
+Squiz CM updates are **off by default**. Reading CM and moving/loading/unloading cartridges are independent of permission to write application user data. Full drive loading may still change drive-maintained mount counters/history.
+
+## Desktop
+
+1. Open **Options > Update Squiz CM user data** in the tray or report-window menu.
+2. Enable it only for cartridges you are authorized to mark. The preference is stored in your user's registry settings and survives restart; disable it when finished.
+3. Scan a cartridge or use **Check now**. If no Squiz record exists, the barcode-only dialog asks for its barcode (at most ten printable ASCII bytes). **Cancel** declines initialization.
+4. After an accepted new record is written and verified, a message box confirms success. Errors are logged and are not reported as successful updates.
+
+## CLI
+
+The setup helper asks whether Squiz may update CM with user data; **No** is selected by default. Only `read_only: false` explicitly enables updates. `--verbose`, movement and `allow_full_load` do not enable them.
+
+For a stand-alone drive, optional `cm_update: {barcode: 'EXAMPLE01'}` supplies the barcode. Library runs do not ask for one shared barcode: a missing Squiz barcode is filled per cartridge from its available physical/MAM barcode. Existing nonempty Squiz barcodes are preserved. An explicitly empty stand-alone barcode clears it.
+
+## What is written
+
+Squiz uses the agreed 128-byte `SQIZ` version-1 record in private MAM attribute `0x1700`, separate from LTFS fields. It records available barcode and scan UUID/time/counter, with reserved registration UUID fields and CRC-32 validation. The common library owns encoding, ownership checks and interpretation.
+
+Existing foreign data, unsupported versions, invalid checksums and read-only attributes are refused. Updates check identity, preserve unrelated data and verify readback. Uncertain writes are not blindly retried. Support depends on reader/drive firmware and writable application space.
+
+This does not write magnetic backup payloads or replace LTFS application fields. It does leave a persistent Squiz marker on the cartridge; do not enable it on other people's tapes without permission. Registration owner/reseller/order UUID assignment is not an end-user setup feature in this release.
+
+See the [record format and verification rules](https://github.com/gazillabyte/lto-squiz/blob/main/cm-application-data.md).

@@ -1,0 +1,267 @@
+// Copyright (c) 2026 GazillaByte. SPDX-License-Identifier: MIT
+/**
+ * @file src/cli_wizard.cpp
+ * @brief Present the curses configuration questionnaire on Windows and Linux.
+ * @details Uses cursor-key choices, multiple-drive selection, editable values and a final review before saving YAML. Sole devices are selected automatically only when unambiguous. CM update permission defaults No, is distinct from robotics, and enables an optional Squiz barcode question; setup itself performs no media moves or CM writes.
+ *
+ * Implementation keeps platform/transport side effects within this layer and propagates operation failures to its caller.
+ */
+#include "cli_config.h"
+#include "json_upload.h"
+#include <algorithm>
+#include <clocale>
+#include <cstdio>
+#include <iostream>
+#include <set>
+#include <sstream>
+#include <stdexcept>
+#ifdef _WIN32
+#include <windows.h>
+#else
+#include <unistd.h>
+#endif
+#include <curses.h>
+#undef erase
+#undef clear
+#undef move
+namespace squiz::cli {
+namespace {
+class Cancelled final:public std::exception {};
+bool enter(int key){return key=='\n' || key=='\r' || key==KEY_ENTER;}
+std::vector<std::string> wrap(const std::string& text,int width){
+    std::vector<std::string> lines;std::istringstream input(text);std::string paragraph;
+    while(std::getline(input,paragraph)){
+        if(paragraph.empty()){lines.emplace_back();continue;}
+        while(paragraph.size()>static_cast<size_t>(width)){
+            auto split=paragraph.rfind(' ',static_cast<size_t>(width));if(split==std::string::npos || !split)split=width;
+            lines.push_back(paragraph.substr(0,split));paragraph=paragraph.substr(split+(paragraph[split]==' '?1:0));
+        }
+        lines.push_back(paragraph);
+    }
+    return lines;
+}
+class Screen {
+    int height_{},width_{};bool active_{};
+public:
+    Screen(){
+#ifdef _WIN32
+        DWORD mode{};if(!GetConsoleMode(GetStdHandle(STD_INPUT_HANDLE),&mode) || !GetConsoleMode(GetStdHandle(STD_OUTPUT_HANDLE),&mode))
+#else
+        if(!isatty(STDIN_FILENO) || !isatty(STDOUT_FILENO))
+#endif
+            throw std::runtime_error("The configuration wizard needs an interactive terminal; use -c PATH for saved YAML");
+        std::setlocale(LC_ALL,"");
+        if(!initscr())throw std::runtime_error("Cannot initialize the terminal wizard");active_=true;
+        cbreak();noecho();keypad(stdscr,TRUE);curs_set(0);
+        if(has_colors()){
+            start_color();const auto white=static_cast<short>(COLORS>=16?COLOR_WHITE+8:COLOR_WHITE);
+            init_pair(1,white,COLOR_BLUE);
+            init_pair(2,COLORS>=16?static_cast<short>(COLOR_BLUE+8):COLOR_BLUE,COLOR_BLACK);
+            init_pair(3,white,COLOR_BLACK);
+        }
+    }
+    ~Screen(){if(active_)endwin();}
+    void put(int y,int x,const std::string& value,int style=A_NORMAL){
+        if(y<0 || y>=height_ || x<0 || x>=width_-1)return;
+        wattrset(stdscr,style);mvwaddnstr(stdscr,y,x,value.c_str(),width_-x-2);wattrset(stdscr,A_NORMAL);
+    }
+    int detail_style() const{return has_colors()?COLOR_PAIR(2)|A_BOLD:A_NORMAL;}
+    int heading_style() const{return has_colors()?COLOR_PAIR(3)|A_BOLD:A_BOLD;}
+    bool frame(const std::string& title,const std::string& footer){
+        getmaxyx(stdscr,height_,width_);werase(stdscr);
+        if(height_<18 || width_<60){put(0,0,"Resize this terminal to at least 60 columns x 18 rows.");put(2,0,"Esc cancels setup.");wrefresh(stdscr);return false;}
+        box(stdscr,0,0);put(1,2,"LTO-Squiz " LTO_SQUIZ_VERSION " - Configuration",has_colors()?COLOR_PAIR(1)|A_BOLD:A_BOLD);
+        put(3,2,title,heading_style());put(height_-2,2,footer,detail_style());return true;
+    }
+    int body(const std::string& text){
+        int row=5;for(const auto& line:wrap(text,width_-6)){if(row>=height_-5)break;put(row++,3,line,detail_style());}return row+1;
+    }
+    int key(){const auto result=wgetch(stdscr);if(result==27)throw Cancelled();
+#ifdef _WIN32
+        if(result==KEY_RESIZE)resize_term(0,0);
+#endif
+        return result;}
+    void status(const std::string& title,const std::string& text){
+        frame(title,"Please wait - no media moves or CM writes");body(text);wrefresh(stdscr);
+    }
+    size_t select(const std::string& title,const std::string& text,const std::vector<std::string>& entries,size_t initial=0){
+        if(entries.empty())throw std::runtime_error("No choices available");size_t selected=std::min(initial,entries.size()-1),first{};
+        for(;;){
+            if(!frame(title,"Up/Down: choose   Enter: continue   Esc: cancel")){key();continue;}
+            const auto top=body(text);const auto count=static_cast<size_t>(std::max(1,height_-top-3));
+            if(selected<first)first=selected;if(selected>=first+count)first=selected-count+1;
+            for(size_t i=first;i<entries.size() && i<first+count;++i)put(top+static_cast<int>(i-first),3,(i==selected?"> ":"  ")+entries[i],detail_style()|(i==selected?A_REVERSE:A_NORMAL));
+            curs_set(0);wrefresh(stdscr);const auto k=key();
+            if(k==KEY_UP && selected) --selected;else if(k==KEY_DOWN && selected+1<entries.size())++selected;
+            else if(k==KEY_HOME)selected=0;else if(k==KEY_END)selected=entries.size()-1;else if(enter(k))return selected;
+        }
+    }
+    void message(const std::string& title,const std::string& text){select(title,text,{"Continue"});}
+    bool confirm(const std::string& title,const std::string& text,bool fallback=false){return select(title,text,{"No","Yes"},fallback?1:0)==1;}
+    std::vector<size_t> multiple(const std::string& title,const std::vector<std::string>& entries){
+        std::vector<bool> checked(entries.size());checked[0]=true;size_t cursor{},first{};
+        for(;;){
+            if(!frame(title,"Up/Down: move   Space: select   Enter: continue   Esc: cancel")){key();continue;}
+            const auto top=body("Select one or more tape drives. Selected drives take turns scanning tapes.");
+            const auto count=static_cast<size_t>(std::max(1,height_-top-3));
+            if(cursor<first)first=cursor;if(cursor>=first+count)first=cursor-count+1;
+            for(size_t i=first;i<entries.size() && i<first+count;++i)
+                put(top+static_cast<int>(i-first),3,(checked[i]?"[x] ":"[ ] ")+entries[i],detail_style()|(i==cursor?A_REVERSE:A_NORMAL));
+            wrefresh(stdscr);const auto k=key();
+            if(k==KEY_UP && cursor)--cursor;else if(k==KEY_DOWN && cursor+1<entries.size())++cursor;
+            else if(k==' ')checked[cursor]=!checked[cursor];else if(enter(k)){
+                std::vector<size_t> values;for(size_t i=0;i<checked.size();++i)if(checked[i])values.push_back(i);
+                if(!values.empty())return values;beep();
+            }
+        }
+    }
+    std::string input(const std::string& title,const std::string& text,std::string value={}){
+        size_t cursor=value.size();
+        for(;;){
+            if(!frame(title,"Type to edit   Ctrl+U: clear   Home/End   Enter: accept   Esc: cancel")){key();continue;}
+            const auto row=body(text);const auto available=static_cast<size_t>(std::max(1,width_-10));
+            const auto first=cursor>=available?cursor-available+1:0;
+            put(row,3,"> "+value.substr(first,available),detail_style()|A_UNDERLINE);curs_set(1);wmove(stdscr,row,5+static_cast<int>(cursor-first));
+            wrefresh(stdscr);const auto k=key();
+            if(enter(k)){curs_set(0);return value;}
+            if(k==KEY_LEFT && cursor)--cursor;else if(k==KEY_RIGHT && cursor<value.size())++cursor;
+            else if(k==KEY_HOME || k==1)cursor=0;else if(k==KEY_END || k==5)cursor=value.size();
+            else if((k==KEY_BACKSPACE || k==127 || k==8) && cursor){value.erase(--cursor,1);}
+            else if(k==KEY_DC && cursor<value.size())value.erase(cursor,1);
+            else if(k==21){value.clear();cursor=0;}
+            else if(k>=32 && k<=255 && value.size()<4096){value.insert(cursor++,1,static_cast<char>(k));}
+        }
+    }
+    bool review(const std::string& text){
+        size_t first{};
+        for(;;){
+            if(!frame("Review configuration - are these settings OK?","Up/Down: scroll   Enter: approve   N: cancel without saving   Esc: cancel")){key();continue;}
+            struct ReviewLine {std::string text;size_t label_length;};
+            std::vector<ReviewLine> lines;std::istringstream input(text);std::string paragraph;
+            while(std::getline(input,paragraph)){
+                if(paragraph.empty()){lines.push_back({{},0});continue;}
+                const auto separator=paragraph.find(": ");
+                const auto label_end=separator==std::string::npos?paragraph.size():separator+2;size_t consumed{};
+                for(const auto& line:wrap(paragraph,width_-6)){
+                    lines.push_back({line,consumed<label_end?std::min(line.size(),label_end-consumed):0});
+                    consumed+=line.size();if(consumed<paragraph.size() && paragraph[consumed]==' ')++consumed;
+                }
+            }
+            const auto count=static_cast<size_t>(height_-8);
+            first=std::min(first,lines.size()>count?lines.size()-count:0);
+            for(size_t i=first;i<lines.size() && i<first+count;++i){
+                const auto& line=lines[i];const auto row=5+static_cast<int>(i-first);
+                put(row,3,line.text.substr(0,line.label_length),heading_style());
+                put(row,3+static_cast<int>(line.label_length),line.text.substr(line.label_length),detail_style());
+            }
+            curs_set(0);wrefresh(stdscr);const auto k=key();
+            if(enter(k) || k=='y' || k=='Y')return true;if(k=='n' || k=='N')return false;
+            if(k==KEY_DOWN && first+count<lines.size())++first;else if(k==KEY_UP && first)--first;
+            else if(k==KEY_NPAGE)first=std::min(first+count,lines.size()>count?lines.size()-count:0);
+            else if(k==KEY_PPAGE)first=first>count?first-count:0;
+        }
+    }
+};
+std::string describe(const DiscoveredDevice& d){
+    auto label=d.path;if(!d.info.vendor.empty())label+="  "+d.info.vendor+" "+d.info.product;
+    if(!d.info.serial.empty())label+="  ["+d.info.serial+"]";
+    if(!d.error.empty())label+="  (identification unavailable)";return label;
+}
+std::string summary(const Config& c){
+    std::ostringstream out;out<<"Library: "<<(c.changer.empty()?"Stand-alone drives":c.changer)<<'\n';
+    if(!c.changer.empty())out<<"Robot element: "<<c.transport_element<<'\n';
+    for(const auto& d:c.drives){out<<"Drive: "<<d.device;if(d.element>=0)out<<" (library bay element "<<d.element<<")";out<<'\n';}
+    if(c.changer.empty() && c.cm_barcode)out<<"\nSquiz barcode: "<<*c.cm_barcode;
+    out<<"\nAllow full header loading: "<<(c.allow_full_load?"Yes - fallback permitted; mount history may change":"No - CM-only required")
+       <<"\nAllow CM user-data updates: "<<(c.read_only?"No":"Yes - verified Squiz 0x1700 updates")
+       <<"\nMedia movement: "<<(c.changer.empty()?"Not used":"Load, read and return tapes")
+       <<"\nUnload an already-loaded tape at startup: "<<(c.allow_startup_unload?"Yes":"No")
+       <<"\nBarcode filter: "<<c.barcode_filter<<"\nJSON directory: "<<c.output_dir
+       <<"\nLog file: "<<(c.log_file.empty()?"Console only":c.log_file)
+       <<"\nContinue after recovered errors: "<<(c.continue_on_error?"Yes":"No")
+       <<"\nHTTP URL: "<<(c.url.empty()?"Disabled":c.url);
+    if(!c.url.empty())out<<"\nHTTP user: "<<c.user<<"\nPassword environment variable: "<<c.password_env
+       <<"\nCA bundle: "<<(c.ca_bundle.empty()?"System trust":c.ca_bundle);
+    return out.str();
+}
+}
+int configure_interactive(){
+    try{
+        Screen screen;screen.status("Finding tape hardware","Discovering libraries and tape drives. Setup only creates configuration; it never starts a scan.");
+        const auto found=discover_devices();std::vector<DiscoveredDevice> changers,drives;
+        for(const auto& d:found)(d.info.type==8?changers:drives).push_back(d);
+        if(drives.empty()){screen.message("No tape drives found","Connect a tape drive and install its driver, then run this helper again.");return 1;}
+        Config c;std::vector<scsi::Element> elements;
+        if(!changers.empty()){
+            size_t pick{};
+            if(changers.size()==1)screen.message("Library selected automatically","Only one library was found:\n\n"+describe(changers[0]));
+            else {std::vector<std::string> choices;for(const auto& d:changers)choices.push_back(describe(d));choices.push_back("Stand-alone drives (no library)");
+                pick=screen.select("Select library","Choose the library to scan, or stand-alone drives.",choices);}
+            if(pick<changers.size()){
+                c.changer=changers[pick].path;screen.status("Reading library layout","Identifying robot and drive bays. No media will be moved.");
+                auto device=scsi::open_device(c.changer);elements=scsi::inventory(*device);
+                try{const auto ids=scsi::inventory(*device,true);for(auto& e:elements)for(const auto& id:ids)if(e.address==id.address)e.identifiers=id.identifiers;}
+                catch(const scsi::Error& e){if(e.sense.key!=5)throw;}
+                std::vector<scsi::Element> robots;for(const auto& e:elements)if(e.type==1)robots.push_back(e);
+                if(robots.empty())throw std::runtime_error("The library reports no robot element");
+                if(robots.size()==1)c.transport_element=robots.front().address;
+                else {std::vector<std::string> choices;for(const auto& e:robots)choices.push_back("Robot element "+std::to_string(e.address));
+                    c.transport_element=robots[screen.select("Select robot","Choose the robot to use.",choices)].address;}
+            }
+        }
+        std::vector<size_t> selected;
+        if(drives.size()==1){selected={0};screen.message("Tape drive selected automatically","Only one tape drive was found:\n\n"+describe(drives[0]));}
+        else {std::vector<std::string> choices;for(const auto& d:drives)choices.push_back(describe(d));selected=screen.multiple("Select tape drives",choices);}
+        std::set<int> assigned;
+        for(auto i:selected){DriveConfig d;d.device=drives[i].path;
+            if(!c.changer.empty()){
+                std::vector<scsi::Element> bays;for(const auto& e:elements)if(e.type==4 && !assigned.count(e.address))bays.push_back(e);
+                if(bays.empty())throw std::runtime_error("Not enough library drive bays for the selected drives");
+                const auto match=std::find_if(bays.begin(),bays.end(),[&](const auto& e){return scsi::matches(drives[i].info,e);});
+                if(match!=bays.end())d.element=match->address;
+                else if(bays.size()==1 && drives.size()==1 && changers.size()==1){
+                    d.element=bays[0].address;d.confirmed_mapping=true;
+                    screen.message("Drive bay selected automatically","This library has one drive bay and this computer has one tape drive.\n\n"+d.device+" -> library drive bay (element "+std::to_string(d.element)+").");
+                }else {std::vector<std::string> choices;for(const auto& e:bays)choices.push_back("Drive bay - element "+std::to_string(e.address)+(e.full?" (occupied)":" (empty)"));
+                    const auto pick=screen.select("Match tape drive to library bay","Which physical drive bay belongs to "+d.device+"? This tells the robot where to load tapes.",choices);
+                    d.element=bays[pick].address;d.confirmed_mapping=true;}
+                assigned.insert(d.element);
+            }
+            c.drives.push_back(d);
+        }
+        if(!c.changer.empty())c.allow_startup_unload=screen.confirm("May Squiz unload an already-loaded tape?",
+            "Move it to an empty storage slot before scanning the library, preferring its original slot when available. Only enable this when backup jobs are stopped.\n\n"
+            "Squiz must obtain exclusive access and SCSI reservations. It will not override reservations or removal protection.",false);
+        for(;;){c.barcode_filter=screen.input("Barcode filter","* selects all tapes. !(CLN*)* excludes cleaning labels.",c.barcode_filter);
+            try{scsi::barcode_matches("",c.barcode_filter);break;}catch(const std::exception& e){screen.message("Invalid barcode filter",e.what());}}
+        for(;;){c.output_dir=screen.input("JSON report directory","Save cartridge reports in this directory. Relative paths are based on the YAML file.",c.output_dir);
+            if(!c.output_dir.empty())break;screen.message("Directory required","Enter a directory for the JSON reports.");}
+        c.log_file=screen.input("Log file","Leave blank for console logging only.");
+        c.allow_full_load=screen.confirm("Allow full header loading if CM-only access is unavailable?",
+            "Squiz tries CM-only access first. A normal full load threads the tape and can change its mount count and recent-drive history.\n\n"
+            "This does not permit writing Squiz user data. Choose No to stop if CM-only access cannot be established.",false);
+        c.read_only=!screen.confirm("Is it OK if we update the CM chip with user data?",
+            "This will not interfere with backup user data (no existing userdata will be updated unless it is from squiz).\n\n"
+            "Updating userdata helps squiz track tapes, but it does leave a trail and should not be done on other people's tapes.",false);
+        if(!c.read_only && c.changer.empty()){
+            const auto value=screen.input("Squiz barcode (optional)","At most 10 ASCII characters. Leave blank to preserve existing Squiz data or use the physical/MAM barcode for a new record.");
+            if(!value.empty())c.cm_barcode=value;
+        }
+        c.continue_on_error=screen.confirm("Continue after recovered scan errors?","Proceed to the next tape after a read or upload failure only when the current tape has been safely returned. Movement errors always stop the run.");
+        for(;;){c.url=screen.input("HTTPS upload URL","Leave blank to save JSON locally without HTTP upload.",c.url);
+            try{validate_upload_url(c.url);break;}catch(const std::exception& e){screen.message("Invalid endpoint",e.what());}}
+        if(!c.url.empty()){
+            c.user=screen.input("HTTP user ID","User ID for HTTP Basic authentication.");
+            for(;;){c.password_env=screen.input("HTTP password environment variable","Enter the variable name, not the password. Passwords are never stored in YAML.",c.password_env);if(!c.password_env.empty())break;}
+            c.ca_bundle=screen.input("CA certificate bundle","Leave blank for system trust.");
+        }
+        if(!screen.review(summary(c)))return 0;
+        for(;;){const auto value=screen.input("Where should the YAML configuration be saved?","This is the last setup step. Saving YAML does not start scanning.","lto-squiz.yaml");
+            if(value.empty())continue;const auto path=std::filesystem::u8path(value);
+            if(std::filesystem::exists(path) && !screen.confirm("Replace existing YAML?",path.u8string()+" already exists."))continue;
+            try{save_config(c,path);screen.message("Configuration saved",path.u8string()+"\n\nRun with:\nlto-squiz -c \""+path.u8string()+"\"");return 0;}
+            catch(const std::exception& e){screen.message("Could not save YAML",e.what());}
+        }
+    }catch(const Cancelled&){return 0;}
+}
+}

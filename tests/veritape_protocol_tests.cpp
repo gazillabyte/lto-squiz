@@ -1,4 +1,11 @@
 // Copyright (c) 2026 GazillaByte. SPDX-License-Identifier: MIT
+/**
+ * @file tests/veritape_protocol_tests.cpp
+ * @brief Validate veritape protocol tests with isolated fixtures.
+ * @details Validates serial frame encoding, CRC-A, block addressing and geometry using constructed responses rather than live COM ports or cartridge captures. Failures are surfaced to CTest through a nonzero process status; runtime diagnostics and generated outputs are not public source data.
+ *
+ * Implementation keeps platform/transport side effects within this layer and propagates operation failures to its caller.
+ */
 #include "veritape_protocol.h"
 #include <algorithm>
 #include <iostream>

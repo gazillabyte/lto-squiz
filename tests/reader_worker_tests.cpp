@@ -1,4 +1,11 @@
 // Copyright (c) 2026 GazillaByte. SPDX-License-Identifier: MIT
+/**
+ * @file tests/reader_worker_tests.cpp
+ * @brief Validate reader worker tests with isolated fixtures.
+ * @details Runs synthetic DLL modes inside private workers to test timeouts, crashes, abandonment and cleanup; all test modules and IPC handles are isolated from physical readers. Failures are surfaced to CTest through a nonzero process status; runtime diagnostics and generated outputs are not public source data.
+ *
+ * Implementation keeps platform/transport side effects within this layer and propagates operation failures to its caller.
+ */
 #include "reader_worker.h"
 #include "reader_worker_protocol.h"
 #include <fstream>

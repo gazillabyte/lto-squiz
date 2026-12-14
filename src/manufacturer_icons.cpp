@@ -1,4 +1,11 @@
 // Copyright (c) 2026 GazillaByte. SPDX-License-Identifier: MIT
+/**
+ * @file src/manufacturer_icons.cpp
+ * @brief Map manufacturer identities to supplied resource artwork.
+ * @details Normalizes known tape/drive manufacturer names and chooses a stable icon identifier, with an explicit unknown fallback. Property grids place the icon beside the value; detached windows may reuse the tape icon. The mapping does not change report values or infer cartridge identity.
+ *
+ * Implementation keeps platform/transport side effects within this layer and propagates operation failures to its caller.
+ */
 #include "manufacturer_icons.h"
 #include "app_resources.h"
 namespace squiz {

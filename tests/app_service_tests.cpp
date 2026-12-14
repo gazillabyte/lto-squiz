@@ -1,6 +1,13 @@
 // Copyright (c) 2026 GazillaByte. SPDX-License-Identifier: MIT
+/**
+ * @file tests/app_service_tests.cpp
+ * @brief Validate app service tests with isolated fixtures.
+ * @details Verifies polling identity suppression, forced refresh, raw decoding, local report replacement and injected upload/credential behavior with synthetic identities and temporary files. Failures are surfaced to CTest through a nonzero process status; runtime diagnostics and generated outputs are not public source data.
+ *
+ * Implementation keeps platform/transport side effects within this layer and propagates operation failures to its caller.
+ */
 #include "app_service.h"
-#include "cm_decode.h"
+#include <squiz/decoder.hpp>
 #include "connection_store.h"
 #include <chrono>
 #include <fstream>
@@ -82,19 +89,21 @@ int main() {
         require(cm_notification(error) == L"Reader access busy or unavailable. Retrying automatically. See discovery log.","Reader conflicts must have a useful status");
         require(!tracker.changed(error) && !tracker.changed(chip), "Transient error must preserve tape identity");
         require(!tracker.changed(error,true) && !tracker.changed(chip), "Manual errors must not create a read event or clear the current chip");
-        tracker.read_failed("FFFFFFFF");
-        require(!tracker.changed(chip), "An old read failure must not reset the current chip");
-        tracker.read_failed("01020304");
-        require(tracker.changed(chip), "Failed raw reads must be retried");
         auto absent = chip; absent.cm_status = CmStatus::not_detected;
-        require(!tracker.changed(absent) && tracker.changed(chip), "Reinserted tape must produce a new event");
+        require(!tracker.changed(absent) && !tracker.changed(chip), "Repositioning/reinserting the same CMID must not start a scan");
+        auto disconnected=chip;disconnected.reader.clear();
+        require(!tracker.changed(disconnected) && !tracker.changed(chip),"Reader loss must not forget the last CMID");
+        require(tracker.changed(chip,true),"Explicit Check now must allow retry of the last CMID");
+        auto other=chip;other.cm_info->serial[3]=5;
+        require(tracker.changed(other) && !tracker.changed(other),"A different tape must start exactly one new scan");
+
 
         std::vector<uint8_t> memory(4096);
         memory[0]=1; memory[1]=2; memory[2]=3; memory[3]=4; memory[4]=4; memory[5]=4; memory[7]=1;
         const auto report = create_report(chip,memory);
         const auto body = nlohmann::ordered_json::parse(report.json);
         require(body.at("creator") == "LTO Squiz", "Reports must identify their creator");
-        require(report.filename == "01020304.json" && body["tape"]["cm"]["bytecount"] == 4096, "Raw report/filename mismatch");
+        require(report.filename == "01020304.squiz" && body["tape"]["cm"]["bytecount"] == 4096, "Raw report/filename mismatch");
         require(!body["tape"].contains("ltogeneration") && !body.contains("ltfs"), "Unknown generation and LTFS must be omitted");
         require(!body.contains("barcode") && !body["tape"].contains("manufacturer") && !body.contains("mam") && !body.contains("mamavailability"), "Sections without data must be omitted");
         require(!body["tape"]["cm"].contains("rawmemoryhex"), "Raw memory must not be serialized into JSON");
@@ -160,11 +169,11 @@ int main() {
         };
         Settings settings;
         auto delivery = deliver_report(report,settings,directory,nullptr,transport,[&] {
-            require(std::filesystem::exists(directory/L"01020304.json"),"Completion must follow local JSON save");
+            require(std::filesystem::exists(directory/L"01020304.squiz"),"Completion must follow local JSON save");
             local_saved = true;
         });
         require(delivery.success && !delivery.sent && calls == 0, "Blank endpoint must not send anything");
-        std::ifstream saved(directory/L"01020304.json",std::ios::binary);
+        std::ifstream saved(directory/L"01020304.squiz",std::ios::binary);
         require(std::string(std::istreambuf_iterator<char>(saved),{}) == report.json, "Local JSON differs from report");
         saved.close();
         settings.endpoint=L"https://example.invalid/ingest"; settings.user_id=L"user"; settings.password=L"secret";
@@ -173,7 +182,7 @@ int main() {
         for (long failure : {302L,401L,500L}) {
             status = failure;
             delivery = deliver_report(report,settings,directory,nullptr,transport);
-            require(!delivery.success && !delivery.sent && std::filesystem::exists(directory/L"01020304.json"), "Failed upload must retain local JSON");
+            require(!delivery.success && !delivery.sent && std::filesystem::exists(directory/L"01020304.squiz"), "Failed upload must retain local JSON");
         }
         std::atomic_bool cancelled{true};
         const int before = calls;
@@ -184,7 +193,7 @@ int main() {
         auto invalid = report; invalid.filename = "../bad.json";
         rejects([&] { deliver_report(invalid,settings,directory,nullptr,transport); });
         // Remove only files this test created, without a recursive filesystem operation.
-        std::filesystem::remove(directory/L"01020304.json");
+        std::filesystem::remove(directory/L"01020304.squiz");
         std::filesystem::remove(directory);
         std::cout << "Polling, CM decoding, JSON persistence and delivery checks passed.\n";
         return 0;

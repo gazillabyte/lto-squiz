@@ -1,4 +1,11 @@
 // Copyright (c) 2026 GazillaByte. SPDX-License-Identifier: MIT
+/**
+ * @file src/dialog_style.cpp
+ * @brief Apply the common Windows dialog identity, icon and layout rules.
+ * @details Creates stable dialog-number badges, installs application icons and standardizes property-grid label widths and button placement. Dialog resources own localized captions and control text. Styling is applied on the UI thread and follows the lifetime of the owning dialog.
+ *
+ * Implementation keeps platform/transport side effects within this layer and propagates operation failures to its caller.
+ */
 #include <afxwin.h>
 #include "dialog_style.h"
 #include "app_resources.h"

@@ -1,11 +1,18 @@
 {
   "name": "lto-squiz",
-  "version-semver": "1.0.1",
-  "description": "GazillaByte Windows tray utility for RFID reader discovery",
+  "version-semver": "1.0.2",
+  "description": "GazillaByte LTO cartridge-memory tools for RFID readers and SCSI tape drives",
   "license": "MIT",
   "builtin-baseline": "3af1d1e60af2b2abf55760538cd607829029b07a",
   "dependencies": [
-    { "name": "spdlog", "features": ["wchar"] },
+    { "name": "spdlog", "features": ["wchar"], "platform": "windows" },
+    { "name": "spdlog", "platform": "!windows" },
+    "cli11",
+    "yaml-cpp",
+    { "name": "pdcurses", "platform": "windows" },
+    { "name": "ncurses", "platform": "!windows" },
+    "boost-uuid",
+    "boost-multiprecision",
     "nlohmann-json",
     "boost-crc",
     { "name": "curl", "default-features": false, "features": ["ssl"] }

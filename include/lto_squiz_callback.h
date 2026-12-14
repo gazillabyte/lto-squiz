@@ -1,4 +1,11 @@
 /* Copyright (c) 2026 GazillaByte. SPDX-License-Identifier: MIT */
+/**
+ * @file include/lto_squiz_callback.h
+ * @brief Declare the vendor callback lifecycle and streamed-JSON C ABI.
+ * @details Defines initialization, scan notification, optional returned UTF-8 message and orderly shutdown using caller-owned buffers. Dummy initialization suppresses scan/shutdown processing. Callback implementations must keep allocation and exceptions within their own module and must not assume DllMain is the application lifecycle hook.
+ *
+ * Declarations document caller responsibilities and ownership at the interface boundary.
+ */
 #ifndef LTO_SQUIZ_CALLBACK_H
 #define LTO_SQUIZ_CALLBACK_H
 #include <stdint.h>

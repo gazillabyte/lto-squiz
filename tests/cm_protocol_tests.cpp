@@ -1,4 +1,11 @@
 // Copyright (c) 2026 GazillaByte. SPDX-License-Identifier: MIT
+/**
+ * @file tests/cm_protocol_tests.cpp
+ * @brief Validate cm protocol tests with isolated fixtures.
+ * @details Models PN532 identification, absent/ordinary chips, malformed serial responses, old firmware transport and polling/register restoration using injected exchanges. Failures are surfaced to CTest through a nonzero process status; runtime diagnostics and generated outputs are not public source data.
+ *
+ * Implementation keeps platform/transport side effects within this layer and propagates operation failures to its caller.
+ */
 #include "cm_protocol.h"
 #include <iostream>
 #include <map>

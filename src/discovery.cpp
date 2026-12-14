@@ -1,4 +1,11 @@
 // Copyright (c) 2026 GazillaByte. SPDX-License-Identifier: MIT
+/**
+ * @file src/discovery.cpp
+ * @brief Discover reader DLLs and route identity, read and explicit write operations.
+ * @details Treats malformed, missing-export and unsupported reader modules as diagnostics while continuing discovery. Raw bytes and structured identities cross caller-owned buffers; interpretation stays in libsquiz. Programming uses a separate optional export, explicit permission, bounded plans and isolated-worker routing when present.
+ *
+ * Implementation keeps platform/transport side effects within this layer and propagates operation failures to its caller.
+ */
 #include "discovery.h"
 #include "reader_worker.h"
 #include "lto_squiz_detector.h"
@@ -168,6 +175,23 @@ Discovery poll_reader(const Discovery& selected, const DiagnosticSink& sink) {
 std::wstring notification(const Discovery& result) {
     return result.reader.empty() ? L"No supported RFID reader discovered."
         : L"Discovered RFID reader " + result.reader + L". Ready to scan.";
+}
+
+void write_raw_memory(const Discovery& selected,const std::vector<uint8_t>& before,const std::vector<uint8_t>& after,
+    const std::vector<uint16_t>& blocks,bool requested,const DiagnosticSink& sink){
+    if(!requested)throw std::runtime_error("CM user-data update was not explicitly requested");
+    if(before.size()!=16320 || after.size()!=before.size() || blocks.empty() || blocks.size()>247)
+        throw std::runtime_error("Invalid raw CM programming plan");
+    if(selected.reader_worker){selected.reader_worker->write(selected,before,after,blocks,requested,sink);return;}
+    if(!selected.reader_module || !selected.cm_info || selected.cm_status!=CmStatus::detected)
+        throw std::runtime_error("No identified CM chip is available for programming");
+    const auto write=reinterpret_cast<lto_squiz_write_cm_fn>(GetProcAddress(selected.reader_module->handle,"write_cm"));
+    if(!write)throw std::runtime_error("Selected reader DLL does not support CM programming");
+    std::array<wchar_t,1024> details{};
+    const auto status=write(selected.reader.c_str(),selected.cm_info->serial,before.data(),after.data(),
+        static_cast<uint32_t>(before.size()),blocks.data(),static_cast<uint32_t>(blocks.size()),1,details.data(),static_cast<uint32_t>(details.size()));
+    details.back()=0;if(sink)sink(details.data());
+    if(status!=1)throw std::runtime_error("CM programming failed or unsupported; inspect the log before retrying");
 }
 std::vector<uint8_t> read_raw_memory(const Discovery& selected, const DiagnosticSink& sink) {
     if (selected.reader_worker) return selected.reader_worker->read(selected,sink);

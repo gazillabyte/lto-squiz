@@ -1,10 +1,18 @@
 // Copyright (c) 2026 GazillaByte. SPDX-License-Identifier: MIT
+/**
+ * @file tests/json_dialog_tests.cpp
+ * @brief Validate json dialog tests with isolated fixtures.
+ * @details Exercises Windows tab/tear-off/progress window lifetime and UI resources against synthetic report models, including fonts, icons and empty-host behavior. Failures are surfaced to CTest through a nonzero process status; runtime diagnostics and generated outputs are not public source data.
+ *
+ * Implementation keeps platform/transport side effects within this layer and propagates operation failures to its caller.
+ */
 #include <afxwin.h>
 #include <afxpropertygridctrl.h>
 #include <afxole.h>
 #include <afxtabctrl.h>
 #include "json_dialog.h"
 #include "app_resources.h"
+#include "tray_commands.h"
 #include <fstream>
 #include <filesystem>
 #include <iostream>
@@ -139,6 +147,31 @@ void manufacturer_checks(HINSTANCE instance) {
     require(reinterpret_cast<HANDLE>(SendMessageW(floating,WM_GETICON,ICON_SMALL,0))==expected(IDI_MFR_UNKNOWN,false),"Unknown manufacturer icon fallback failed");
     squiz::close_all_json_windows(); pump();
 }
+bool fake_updates{};unsigned fake_toggles{};
+LRESULT CALLBACK cm_menu_owner(HWND window,UINT message,WPARAM wparam,LPARAM lparam){
+    if(message==squiz::query_cm_updates_message)return fake_updates?1:0;
+    if(message==squiz::toggle_cm_updates_message){fake_updates=!fake_updates;++fake_toggles;return fake_updates?1:0;}
+    return DefWindowProcW(window,message,wparam,lparam);
+}
+void cm_menu_checks(HINSTANCE instance){
+    WNDCLASSW cls{};cls.lpfnWndProc=cm_menu_owner;cls.hInstance=instance;cls.lpszClassName=L"SquizSyntheticMenuOwner";
+    RegisterClassW(&cls);
+    const auto owner=CreateWindowW(cls.lpszClassName,L"Synthetic owner",0,0,0,0,0,nullptr,nullptr,instance,nullptr);
+    require(owner!=nullptr,"Cannot create isolated CM menu owner");
+    require(squiz::begin_json_scan(owner,instance,"01010101",1),"Options test window failed");pump();
+    const auto dialog=progress_dialog();const auto menu=GetMenu(dialog);const auto options=GetSubMenu(menu,1);
+    require(options && GetMenuState(options,ID_OPTIONS_CM_UPDATES,MF_BYCOMMAND)!=UINT(-1),"Options does not contain CM update command");
+    SendMessageW(dialog,WM_INITMENUPOPUP,reinterpret_cast<WPARAM>(options),MAKELPARAM(1,FALSE));
+    require(!(GetMenuState(options,ID_OPTIONS_CM_UPDATES,MF_BYCOMMAND)&MF_CHECKED) && !fake_toggles,"Opening Options changed consent");
+    SendMessageW(dialog,WM_COMMAND,ID_OPTIONS_CM_UPDATES,0);
+    SendMessageW(dialog,WM_INITMENUPOPUP,reinterpret_cast<WPARAM>(options),MAKELPARAM(1,FALSE));
+    require(fake_updates && fake_toggles==1 && (GetMenuState(options,ID_OPTIONS_CM_UPDATES,MF_BYCOMMAND)&MF_CHECKED),"Options did not use shared update command/state");
+    fake_updates=false;
+    SendMessageW(dialog,WM_INITMENUPOPUP,reinterpret_cast<WPARAM>(options),MAKELPARAM(1,FALSE));
+    require(!(GetMenuState(options,ID_OPTIONS_CM_UPDATES,MF_BYCOMMAND)&MF_CHECKED),"Options retained stale state after external update");
+    squiz::close_all_json_windows();pump();DestroyWindow(owner);UnregisterClassW(cls.lpszClassName,instance);
+}
+
 }
 int wmain(int argc,wchar_t** argv) {
     const auto instance=GetModuleHandleW(nullptr);
@@ -161,6 +194,7 @@ int wmain(int argc,wchar_t** argv) {
             while (squiz::json_window_count()) { pump(); MsgWaitForMultipleObjects(0,nullptr,FALSE,100,QS_ALLINPUT); }
             return 0;
         }
+        cm_menu_checks(instance);
         progress_checks(instance);
         manufacturer_checks(instance);
         require(squiz::show_json_window(nullptr,instance,"A1B2C3D4.json",R"({"tape":{"serial":"first","usagecount":5},"usage":[{"stats":{"threadcount":1202}}]})"),"First scan failed");

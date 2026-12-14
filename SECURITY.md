@@ -2,7 +2,7 @@
 
 ## Supported versions
 
-Security fixes target the latest LTO Squiz release or prerelease. Version **1.0.1** is the current prerelease. Earlier versions are not maintained as separate security branches. Development builds on `main` may contain changes that have not been released.
+Security fixes target the latest LTO Squiz release or prerelease. Version **1.0.2** is the current prerelease. Earlier versions are not maintained as separate security branches. Development builds on `main` may contain changes that have not been released.
 
 ## Report a vulnerability privately
 
@@ -38,4 +38,4 @@ Please allow an opportunity to investigate and prepare a fix before publishing e
 - Load reader and callback DLLs only from sources you trust. They execute native code with your Windows user's permissions. Worker-process isolation provides fault containment, not a security sandbox.
 - Treat cartridge reports and logs as operational data. Share sanitized examples, and keep production captures and vendor correspondence out of public repositories.
 - Configure HTTPS endpoints you control or trust. Connection values are stored in Windows Credential Manager; exported reports and logs are local files and should be protected through normal Windows access controls.
-- The published 1.0.1 MSIX is unsigned and requires an appropriate trusted signature before installation. Checksums verify file consistency; they are not code signatures.
+- The published 1.0.2 MSIX is unsigned and requires an appropriate trusted signature before installation. Checksums verify file consistency; they are not code signatures.

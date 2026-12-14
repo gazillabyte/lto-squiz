@@ -1,4 +1,11 @@
 // Copyright (c) 2026 GazillaByte. SPDX-License-Identifier: MIT
+/**
+ * @file src/cm_protocol.h
+ * @brief Exchange LTO-CM frames through a PN532-compatible reader.
+ * @details Identification and reads remain non-programming operations. The separate raw writer accepts a bounded type-3 before/after/block plan, compares the complete baseline and selected chip, checks RF ACKs and block/full readback, and never retries uncertain programming. Reader polling, RF registers and programming timing are restored before returning.
+ *
+ * Declarations document caller responsibilities and ownership at the interface boundary.
+ */
 #pragma once
 #include <cstdint>
 #include <array>
@@ -27,4 +34,6 @@ struct RawCmResult {
     Bytes memory;
 };
 RawCmResult read_raw_cm(const Acr122Exchange& exchange, const std::array<uint8_t, 4>& expected_chip);
+RawCmResult write_raw_cm(const Acr122Exchange&,const std::array<uint8_t,4>&,
+    const Bytes& before,const Bytes& after,const std::vector<uint16_t>& blocks);
 }

@@ -1,4 +1,11 @@
 // Copyright (c) 2026 GazillaByte. SPDX-License-Identifier: MIT
+/**
+ * @file src/cm_protocol.cpp
+ * @brief Exchange LTO-CM frames through a PN532-compatible reader.
+ * @details Identification and reads remain non-programming operations. The separate raw writer accepts a bounded type-3 before/after/block plan, compares the complete baseline and selected chip, checks RF ACKs and block/full readback, and never retries uncertain programming. Reader polling, RF registers and programming timing are restored before returning.
+ *
+ * Implementation keeps platform/transport side effects within this layer and propagates operation failures to its caller.
+ */
 #include "cm_protocol.h"
 #include <array>
 #include <algorithm>
@@ -245,4 +252,62 @@ RawCmResult read_raw_cm(const Acr122Exchange& exchange, const std::array<uint8_t
     if (!state.restore()) { result.status = -1; result.memory.clear(); result.details += L" Reader restoration failed."; }
     return result;
 }
+RawCmResult write_raw_cm(const Acr122Exchange& exchange,const std::array<uint8_t,4>& expected,
+    const Bytes& before,const Bytes& after,const std::vector<uint16_t>& blocks){
+    if(before.size()!=16320 || after.size()!=before.size() || blocks.empty() || blocks.size()>247 ||
+        before[32]!=7 || before[33]!=0 || before[6]!=0 || before[7]!=3 ||
+        !std::equal(before.begin(),before.begin()+256,after.begin()) ||
+        !std::equal(expected.begin(),expected.end(),before.begin()))
+        return {-1,L"Unsupported or invalid raw CM programming plan.",{}};
+    std::vector<bool> planned(before.size()/32,false);
+    for(const auto n:blocks){
+        if(n<=7 || n>=255 || planned[n])return {-1,L"Protected, extended or repeated write block refused.",{}};
+        planned[n]=true;
+    }
+    for(size_t n=0;n<planned.size();++n)
+        if(!planned[n] && !std::equal(before.begin()+n*32,before.begin()+(n+1)*32,after.begin()+n*32))
+            return {-1,L"Changed block missing from write plan.",{}};
+    Pn532 pn(exchange);ReaderState state(pn);RawCmResult result{-1,L"CM programming failed; inspect cartridge before retrying.",{}};
+    bool rf_configured=false;
+    try{
+        state.prepare();
+        rf_configured=true;
+        if(!pn.command({0x32,0x04,0}).empty() || !pn.command({0x32,0x02,0,0x0B,0x0B}).empty())
+            throw ProtocolError(L"Cannot configure bounded CM programming timing");
+        const auto identity=identify(pn);
+        if(identity.status!=1 || identity.serial!=expected || identity.type!=3)throw ProtocolError(L"CM identity changed; no writes issued.");
+        const auto ack=[&](const Bytes& frame){
+            if(radio(pn,with_crc(frame))!=Bytes{0x0A} || (pn.read({0x633C})[0]&7)!=4)
+                throw ProtocolError(L"CM write/select acknowledgement failed; no retry attempted.");
+        };
+        Bytes select{0x93,0x70};select.insert(select.end(),expected.begin(),expected.end());
+        select.push_back(expected[0]^expected[1]^expected[2]^expected[3]);ack(select);
+        const auto read_all=[&]{Bytes value;value.reserve(before.size());
+            for(uint16_t n=0;value.size()<before.size();++n){const auto data=read_block(pn,n);value.insert(value.end(),data.begin(),data.end());}
+            return value;
+        };
+        if(read_all()!=before)throw ProtocolError(L"CM changed since the scan; no writes issued.");
+        auto current=before;
+        for(const auto n:blocks){
+            if(read_block(pn,0)!=Bytes(before.begin(),before.begin()+32) ||
+                read_block(pn,n)!=Bytes(current.begin()+n*32,current.begin()+(n+1)*32))
+                throw ProtocolError(L"CM identity or target block changed during programming");
+            ack({0xA0,uint8_t(n)});
+            ack(Bytes(after.begin()+n*32,after.begin()+n*32+16));
+            ack(Bytes(after.begin()+n*32+16,after.begin()+(n+1)*32));
+            std::this_thread::sleep_for(std::chrono::milliseconds(15));
+            if(read_block(pn,n)!=Bytes(after.begin()+n*32,after.begin()+(n+1)*32))throw ProtocolError(L"CM block programming readback mismatch.");
+            std::copy_n(after.begin()+n*32,32,current.begin()+n*32);
+        }
+        auto verified=read_all();if(verified!=after)throw ProtocolError(L"Full CM programming readback mismatch.");
+        result={1,L"Squiz CM update verified by complete readback.",std::move(verified)};
+    }catch(const ProtocolError& e){result.details=e.detail;}
+    catch(...){result.details=L"CM programming transport failure; outcome uncertain, no retry attempted.";}
+    if(rf_configured){try{
+        if(!pn.command({0x32,0x02,0,0x0B,0x0A}).empty())throw ProtocolError(L"RF timing restoration failed");
+    }catch(...){result.status=-1;result.memory.clear();result.details+=L" RF timing restoration failed.";}}
+    if(!state.restore()){result.status=-1;result.memory.clear();result.details+=L" Reader restoration failed.";}
+    return result;
+}
+
 }

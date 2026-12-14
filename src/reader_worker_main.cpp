@@ -1,4 +1,11 @@
 // Copyright (c) 2026 GazillaByte. SPDX-License-Identifier: MIT
+/**
+ * @file src/reader_worker_main.cpp
+ * @brief Execute reader and callback requests inside a contained worker.
+ * @details Receives bounded shared-memory messages, checks protocol/operation identity and dispatches discovery, polling, reads or explicitly requested programming. Callback modules run through the same process containment infrastructure. Each response reports success/error without throwing across the IPC boundary.
+ *
+ * Implementation keeps platform/transport side effects within this layer and propagates operation failures to its caller.
+ */
 #include "reader_worker_protocol.h"
 #include "logging.h"
 #include "callback_module.h"
@@ -45,6 +52,12 @@ int wmain(int argc,wchar_t** argv) {
                 } else if (op=="poll") {
                     selected=poll_reader(selected,trace);
                     response["discovery"]=discovery_json(selected);
+                } else if(op=="write") {
+                    if(!request.value("requested",false) || !selected.cm_info || request.at("reader")!=utf8(selected.reader) ||
+                        request.at("type")!=selected.cm_info->type || request.at("serial")!=std::vector<uint8_t>(selected.cm_info->serial,selected.cm_info->serial+4))
+                        throw std::runtime_error("CM programming permission or identity mismatch");
+                    write_raw_memory(selected,request.at("before").get<std::vector<uint8_t>>(),request.at("after").get<std::vector<uint8_t>>(),
+                        request.at("blocks").get<std::vector<uint16_t>>(),true,trace);
                 } else if (op=="read") {
                     if (!selected.cm_info || request.at("reader")!=utf8(selected.reader) || request.at("type")!=selected.cm_info->type ||
                         request.at("serial")!=std::vector<uint8_t>(selected.cm_info->serial,selected.cm_info->serial+4))

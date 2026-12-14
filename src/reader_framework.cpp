@@ -1,4 +1,11 @@
 // Copyright (c) 2026 GazillaByte. SPDX-License-Identifier: MIT
+/**
+ * @file src/reader_framework.cpp
+ * @brief Implement the shared reader-DLL C export framework.
+ * @details Serializes reader I/O, validates caller-owned buffers and caches successful chip identity. Exceptions never cross the C ABI. The optional write export requires an explicit permission value and a bounded raw plan; unsupported backends refuse instead of falling back to another operation.
+ *
+ * Implementation keeps platform/transport side effects within this layer and propagates operation failures to its caller.
+ */
 #include "lto_squiz_detector.h"
 #include "reader_backend.h"
 #include <algorithm>
@@ -63,4 +70,19 @@ extern "C" int32_t __cdecl read_cm(const wchar_t* reader,const uint8_t* expected
         return finish(details,capacity,1,result.details);
     } catch (const std::exception& e) { return finish(details,capacity,-1,error_text(e)); }
     catch (...) { return finish(details,capacity,-1,L"Raw CM read failed. See log."); }
+}
+
+extern "C" int32_t __cdecl write_cm(const wchar_t* reader,const uint8_t* expected,
+    const uint8_t* before,const uint8_t* after,uint32_t size,const uint16_t* order,uint32_t count,
+    uint32_t requested,wchar_t* details,uint32_t capacity){
+    if(!reader || !*reader || !expected || !before || !after || size!=16320 || !order ||
+        !count || count>247 || requested!=1 || !details || !capacity)return -1;
+    try{
+        std::lock_guard<std::mutex> lock(reader_io);squiz::Log log;
+        std::array<uint8_t,4> chip{};std::copy_n(expected,4,chip.begin());
+        const auto result=squiz::reader_backend().write(reader,chip,{before,before+size},{after,after+size},{order,order+count},log);
+        log.write(L"Explicit CM programming result: "+std::to_wstring(result.status)+L"; "+result.details);
+        return finish(details,capacity,result.status,result.details);
+    }catch(const std::exception& e){return finish(details,capacity,-1,error_text(e));}
+    catch(...){return finish(details,capacity,-1,L"CM programming failed; inspect cartridge before retrying.");}
 }

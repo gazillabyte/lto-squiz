@@ -1,4 +1,11 @@
 // Copyright (c) 2026 GazillaByte. SPDX-License-Identifier: MIT
+/**
+ * @file src/callback_dispatcher.h
+ * @brief Dispatch optional vendor callbacks through isolated worker processes.
+ * @details Keeps reader scanning independent of vendor initialization, scan notifications and shutdown. Callback results and optional UTF-8 replies are returned to the host; dummy or unavailable modules do not count as completed scan processing.
+ *
+ * Declarations document caller responsibilities and ownership at the interface boundary.
+ */
 #pragma once
 #include "discovery.h"
 #include <atomic>

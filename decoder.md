@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 GazillaByte. Native layout adaptation includes MIT-licensed LTO-CM-Analyzer work, Copyright (c) 2019 Kevin, and errolt's usage-layout changes. See [third_party/README.md](third_party/README.md) and the preserved licenses.
 
-`CmDecoder` is a separate stateless C++ class declared in `src/cm_decode.h`, implemented by `src/cm_decode.cpp` and `src/cm_pages.cpp`. It is linked into the executable only. Reader DLLs return raw memory and identity; they do not interpret fields or create JSON.
+`CmDecoder` is a stateless C++ class in [libsquiz](libsquiz/README.md), declared in `libsquiz/include/squiz/decoder.hpp`. The portable library owns raw CM and SCSI MAM interpretation, LTFS detection and JSON report creation for both the tray application and CLI. `ReportBuilder` supplies the common report envelope and optional drive/library provenance. Reader DLLs return raw memory and identity; they do not interpret fields or create JSON.
 
 `create_json(memory, capture, attributes)` returns the complete UTF-8 JSON document. It validates the expected chip identity/type, includes `"creator": "LTO Squiz"`, schema version, capture metadata, and available decoded fields. All report keys are lowercase and `tape.cm.type` is a number (1, 2, or 3). `CmCapture` supplies the reader name, event UUID, UTC capture timestamp, and expected RF identity. The app creates that metadata and handles local file persistence/upload; report construction belongs to the decoder. Missing capture metadata, incomplete memory, unsupported chip types, and invalid serial check bytes are rejected.
 
@@ -33,3 +33,7 @@ The complete raw image remains in memory for decoding but `rawmemoryhex` is not 
 Synthetic golden blocks cover legacy/modern layouts, a counter above JavaScript's exact integer range, malformed tables, page corruption, unsupported versions with valid checksums, expected-chip validation, capture metadata, and full UTF-8 JSON construction. Check bytes were generated separately by polynomial division rather than by the production checksum function.
 
 Hardware captures remain local and are never committed. Synthetic MAM002 pages cover positive LTFS, non-LTFS application names, flagged VCI duplicates, unsupported signatures, overrun lengths, missing terminators, duplicate attributes, checksum corruption and unused history slots.
+
+Named MAM host, capacity, activity, health and drive-history fields are shared in libsquiz/src/mam_fields.cpp. Text supports ASCII, UTF-8 and UCS-2BE. Coherency output uses named fields and comparisons without opaque application hex dumps or repeated matching identifiers. See endpoint-license.md for paths, units and provenance.
+
+`ReportBuilder::from_mam_partitions` accepts actual partition-number keyed attribute maps and keeps partition capacity/coherency separate under `tape.partitions`. CLI transport discovers and collects partitions while loaded; interpretation and JSON assembly remain in libsquiz.

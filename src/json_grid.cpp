@@ -1,4 +1,11 @@
 // Copyright (c) 2026 GazillaByte. SPDX-License-Identifier: MIT
+/**
+ * @file src/json_grid.cpp
+ * @brief Convert report JSON into display-only property-grid nodes.
+ * @details Preserves the report schema while deriving human-readable values, numeric grouping, mount labels and LTFS indicators. JSON traversal does not access devices or alter cartridge data; UI controls consume the resulting tree and resource-backed labels/descriptions.
+ *
+ * Implementation keeps platform/transport side effects within this layer and propagates operation failures to its caller.
+ */
 #include "json_grid.h"
 #include <nlohmann/json.hpp>
 #include <charconv>
@@ -17,7 +24,8 @@ JsonGridNode node(const std::string& name,const Json& value,const std::string& p
     } else result.value=value.is_string() ? value.get<std::string>() : value.dump();
     result.boolean=value.is_boolean();
     result.numeric=value.is_number() || (value.is_string() &&
-        (name=="usagecount" || name=="datasetswritten" || name=="datasetsread" || name=="indexgeneration" || name=="indexblock"));
+        (name=="usagecount" || name=="datasetswritten" || name=="datasetsread" || name=="indexgeneration" || name=="indexblock" ||
+         (name.size()>=5 && name.compare(name.size()-5,5,"bytes")==0)));
     return result;
 }
 }
@@ -57,8 +65,15 @@ std::vector<JsonGridNode> json_grid_nodes(const std::string& json) {
         const auto parsed=std::from_chars(text.data(),text.data()+text.size(),total);
         if (!text.empty() && parsed.ec==std::errc{} && parsed.ptr==text.data()+text.size())
             for (auto& section:result) if (section.name=="usage")
-                for (size_t i=0;i<section.children.size() && i<=total;++i)
-                    section.children[i].mount_number=total-i;
+                for (size_t i=0;i<section.children.size();++i){
+                    uint64_t offset=i;
+                    bool valid_offset=true;
+                    for(const auto& field:section.children[i].children)if(field.name=="mountsago"){
+                        const auto parsed_offset=std::from_chars(field.value.data(),field.value.data()+field.value.size(),offset);
+                        valid_offset=parsed_offset.ec==std::errc{} && parsed_offset.ptr==field.value.data()+field.value.size();
+                    }
+                    if(valid_offset && offset<=total)section.children[i].mount_number=total-offset;
+                }
     }
     // Prefer the counter actually recorded in a mount snapshot over an assumed
     // consecutive position. Ring-buffer entries may have gaps.

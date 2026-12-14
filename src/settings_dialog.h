@@ -1,7 +1,17 @@
 // Copyright (c) 2026 GazillaByte. SPDX-License-Identifier: MIT
+/**
+ * @file src/settings_dialog.h
+ * @brief Present resource-backed connection and Squiz-registration property grids.
+ * @details Connection values are validated and saved through the application service, with password masking and temporary-buffer clearing. New Squiz registration uses barcode-only dialog 103 with OK/Cancel; commercial UUID mapping remains outside this dialog. Cancel performs no CM write; the caller owns consent, verified programming and success feedback.
+ *
+ * Declarations document caller responsibilities and ownership at the interface boundary.
+ */
 #pragma once
 #include <windows.h>
+#include <optional>
+#include <string>
 namespace squiz {
 bool initialize_dialog_support(HINSTANCE instance);
+std::optional<std::string> show_cm_registration(HWND,HINSTANCE,const std::string& barcode);
 void show_connection_settings(HWND owner, HINSTANCE instance);
 }

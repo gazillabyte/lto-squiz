@@ -1,4 +1,11 @@
 // Copyright (c) 2026 GazillaByte. SPDX-License-Identifier: MIT
+/**
+ * @file src/pcsc_reader_backend.cpp
+ * @brief Provide the common exclusive PC/SC reader backend.
+ * @details Finds accepted readers and retains/restores a connection through the shared connection state machine. Driver callbacks handle raw RF operations; failures invalidate a faulted connection. Explicit programming remains a separate optional driver operation with diagnostics and no page/JSON interpretation in the DLL.
+ *
+ * Implementation keeps platform/transport side effects within this layer and propagates operation failures to its caller.
+ */
 #include "reader_backend.h"
 #include "reader_framework.h"
 #include "reader_connection.h"
@@ -148,6 +155,18 @@ public:
             if (transport_faulted) connection.close(api);
             return result;
         } catch (...) { connection.close(api); throw; }
+    }
+    RawCmResult write(const std::wstring& reader,const std::array<uint8_t,4>& expected,
+        const Bytes& before,const Bytes& after,const std::vector<uint16_t>& blocks,Log& log) override {
+        if(!reader_driver().write)return {-1,L"This reader does not support CM programming.",{}};
+        const auto api=connection_api(log);
+        try {
+            const auto status=connection.ensure(reader,api);
+            if(status!=SCARD_S_SUCCESS)return {-1,connection_error(status),{}};
+            const auto result=reader_driver().write([&](const auto& request){return exchange(connection.handle(),request,log,false);},expected,before,after,blocks);
+            if(transport_faulted)connection.close(api);
+            return result;
+        } catch(...) {connection.close(api);throw;}
     }
     void close(Log& log) override { connection.close(connection_api(log)); }
 };

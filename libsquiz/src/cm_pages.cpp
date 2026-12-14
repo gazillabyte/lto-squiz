@@ -1,7 +1,17 @@
 // Copyright (c) 2026 GazillaByte. SPDX-License-Identifier: MIT
+/**
+ * @file libsquiz/src/cm_pages.cpp
+ * @brief Decode checked CM pages and plan bounded MAM002 application updates.
+ * @details Validates page tables, page integrity, record selectors and known manufacturer/usage layouts. The raw writer planner supports only the reviewed type-3 geometry, preserves unrelated records, uses table-declared empty extents and orders page contents/checks before table activation. Physical RF programming remains a reader transport responsibility.
+ *
+ * Implementation keeps platform/transport side effects within this layer and propagates operation failures to its caller.
+ */
 // Layout adaptation from LTO-CM-Analyzer, Copyright (c) 2019 Kevin (MIT),
 // and errolt's updated usage layout. See third_party/README.md and licenses.
-#include "cm_decode.h"
+#include <squiz/decoder.hpp>
+#include <squiz/application_data.hpp>
+#include "mam_fields.hpp"
+#include <stdexcept>
 #include <algorithm>
 #include <array>
 #include <optional>
@@ -129,9 +139,13 @@ std::optional<MamAttributes> mam_page(const Bytes& b,const Page& page) {
         if ((word&0xF000)==0) {
             int format=-1;
             switch (id) {
-            case 0x0800: case 0x0801: case 0x0802: case 0x0806: case 0x080B: format=1; break;
-            case 0x0803: format=2; break;
-            case 0x0003: case 0x0009: case 0x0805: case 0x080C: case 0x0820: case 0x0821: case 0x1623: format=0; break;
+            case 0x0005: case 0x020A: case 0x020B: case 0x020C: case 0x020D:
+            case 0x0800: case 0x0801: case 0x0802: case 0x0804: case 0x0806: case 0x080B: format=1; break;
+            case 0x0803: case 0x0807: case 0x0808: format=2; break;
+            case 0x0000: case 0x0001: case 0x0002: case 0x0003: case 0x0004: case 0x0007: case 0x0009:
+            case 0x0220: case 0x0221: case 0x0222: case 0x0223:
+            case 0x0402: case 0x0403: case 0x0407: case 0x0408: case 0x0409:
+            case 0x0805: case 0x080C: case 0x0820: case 0x0821: case 0x1623: case 0x1700: format=0; break;
             }
             if (format>=0 && !result.emplace(id,MamAttribute{static_cast<uint8_t>(format),Bytes(b.begin()+p,b.begin()+p+length)}).second) return {};
         }
@@ -139,6 +153,118 @@ std::optional<MamAttributes> mam_page(const Bytes& b,const Page& page) {
     }
     return {}; // No checked end marker: reject the complete attribute set.
 }
+}
+
+namespace {
+void write16(Bytes& b,size_t p,size_t value){b.at(p)=uint8_t(value>>8);b.at(p+1)=uint8_t(value);}
+void seal(Bytes& b,size_t p,size_t size){
+    const auto a201=alpha(201),a246=alpha(246);std::array<uint8_t,4> r{};
+    for(size_t i=p;i<p+size-4;++i){const auto f=uint8_t(b.at(i)^r[0]);
+        r={uint8_t(r[1]^gf_mul(f,a201)),uint8_t(r[2]^gf_mul(f,a246)),uint8_t(r[3]^gf_mul(f,a201)),f};}
+    std::copy(r.begin(),r.end(),b.begin()+p+size-4);
+}
+struct ApplicationLocation {Table table;size_t start{},end{},page{},length{},descriptor{};};
+ApplicationLocation application_location(const Bytes& b){
+    if(b.size()!=16320 || be16(b,6)!=3 || b.at(32)!=7 || b.at(33)!=0)
+        throw std::runtime_error("RF CM writing supports only the checked type-3 16-KiB MAM002 profile");
+    CmDecoder{}.decode(b);
+    const auto protected_table=read_table(b,36,false);
+    if(!protected_table.valid)throw std::runtime_error("Invalid protected CM table");
+    ApplicationLocation l;l.start=protected_table.next;
+    if(be16(b,l.start)==0x0FFC)l.start+=4;
+    l.table=read_table(b,l.start,false);
+    if(!l.table.valid)throw std::runtime_error("Invalid unprotected CM table");
+    for(size_t p=l.start;p+8<=b.size();p+=4){
+        if((be16(b,p)&0xFFF)==0xFFF){l.end=p+8;break;}
+    }
+    for(const auto& page:l.table.pages){
+        if(!check_bytes(b,page.address,page.size))throw std::runtime_error("Invalid CM page check bytes");
+        if(page.id==0x200){
+            if(page.version!=1 || page.size!=3104 || !mam_page(b,page))throw std::runtime_error("Unsupported existing CM application page");
+            l.page=page.address;l.length=page.size;
+        }
+    }
+    if(!l.end)throw std::runtime_error("Missing CM table terminator");
+    return l;
+}
+struct Record {uint16_t id,word;Bytes value;};
+std::vector<Record> records(const Bytes& b,const ApplicationLocation& l){
+    std::vector<Record> result;if(!l.page)return result;
+    std::set<uint32_t> keys;
+    for(size_t p=l.page+10;p+4<=l.page+3076;){
+        const auto id=be16(b,p),word=be16(b,p+2);p+=4;
+        if(id==0xFFF){
+            if(word || std::any_of(b.begin()+p,b.begin()+l.page+3100,[](uint8_t v){return v!=0;}))
+                throw std::runtime_error("Unsupported CM application padding; no overwrite permitted");
+            return result;
+        }
+        const auto n=word&0xFFF;
+        if(n>l.page+3076-p || !keys.insert((uint32_t(id)<<4)|(word>>12)).second || result.size()>=49)
+            throw std::runtime_error("Invalid CM application record bounds or duplicate selector");
+        result.push_back({id,word,Bytes(b.begin()+p,b.begin()+p+n)});p+=n;
+    }
+    throw std::runtime_error("Invalid CM application record terminator");
+}
+}
+Bytes raw_squiz_payload(const Bytes& memory){
+    const auto l=application_location(memory);
+    for(const auto& r:records(memory,l))if(r.id==squiz_attribute_id){
+        if(r.word>>12)throw std::runtime_error("Unsupported Squiz attribute selector");
+        return r.value;
+    }
+    return {};
+}
+RawApplicationPlan plan_raw_application_update(const Bytes& memory,const ApplicationUpdate& update){
+    if(!update.requested)throw std::runtime_error("CM user-data update was not explicitly requested");
+    auto l=application_location(memory);auto entries=records(memory,l);
+    Bytes existing;size_t index=entries.size();
+    for(size_t i=0;i<entries.size();++i)if(entries[i].id==squiz_attribute_id){
+        if(entries[i].word>>12 || index!=entries.size())throw std::runtime_error("Unsupported Squiz selector or duplicate attribute");
+        index=i;existing=entries[i].value;
+    }
+    const auto payload=plan_application_update(existing,update);
+    if(index==entries.size())entries.push_back({squiz_attribute_id,128,payload});
+    else entries[index]={squiz_attribute_id,128,payload};
+    if(entries.size()>49)throw std::runtime_error("CM application record index is full");
+    RawApplicationPlan plan{memory,memory,{}};auto& b=plan.after;bool created=!l.page;
+    if(created){
+        // Use a table-declared empty extent only; never scan for arbitrary zeros.
+        for(size_t p=l.start;p+8<l.end;p+=4)if(be16(b,p)==0x0FFE){
+            const size_t a=be16(b,p+2);size_t limit=l.table.next;
+            for(const auto& page:l.table.pages)if(page.address>=a)limit=std::min(limit,page.address);
+            if(a>=l.end && limit>=a+3104 && a+3104<=255*32 &&
+                std::all_of(b.begin()+a,b.begin()+a+3104,[](uint8_t v){return v==0;})){
+                l.page=a;l.length=3104;l.descriptor=p;break;
+            }
+        }
+        if(!l.page)throw std::runtime_error("No supported empty application extent is available");
+        write16(b,l.descriptor,0x1200);
+        for(size_t p=l.descriptor+4;p+8<l.end;p+=4){
+            if(be16(b,p)!=0x0FFE)break;
+            if(be16(b,p+2)<l.page+3104)write16(b,p+2,l.page+3104);
+        }
+        seal(b,l.start,l.end-l.start);
+    }
+    Bytes page(3104,0);write16(page,0,0x1200);write16(page,2,3104);std::copy_n("MAM002",6,page.begin()+4);
+    size_t p=10;
+    for(const auto& r:entries){
+        if(p+4+r.value.size()+4>3076)throw std::runtime_error("CM application space is exhausted");
+        write16(page,p,r.id);write16(page,p+2,r.word);std::copy(r.value.begin(),r.value.end(),page.begin()+p+4);p+=4+r.value.size();
+    }
+    write16(page,p,0x0FFF);seal(page,0,page.size());std::copy(page.begin(),page.end(),b.begin()+l.page);
+    if(l.page+l.length>255*32)throw std::runtime_error("RF extended-address writes are unsupported");
+    std::vector<uint16_t> table_blocks;const auto activation=uint16_t(l.descriptor/32);
+    const auto checksum=uint16_t((l.page+l.length-1)/32);
+    for(uint16_t n=8;n<255;++n)if(!std::equal(b.begin()+n*32,b.begin()+(n+1)*32,memory.begin()+n*32)){
+        if(size_t(n)*32<l.end)table_blocks.push_back(n);
+        else if(n!=checksum)plan.blocks.push_back(n);
+    }
+    if(!std::equal(b.begin()+checksum*32,b.begin()+(checksum+1)*32,memory.begin()+checksum*32))plan.blocks.push_back(checksum);
+    for(auto it=table_blocks.rbegin();it!=table_blocks.rend();++it)if(!created || *it!=activation)plan.blocks.push_back(*it);
+    if(created && std::find(table_blocks.begin(),table_blocks.end(),activation)!=table_blocks.end())plan.blocks.push_back(activation);
+    const auto verified=application_location(b);
+    if(raw_squiz_payload(b)!=payload || !verified.page)throw std::runtime_error("Planned CM update failed validation");
+    return plan;
 }
 MamAttributes CmDecoder::decode_mam_pages(const Bytes& b) const {
     const auto protected_table=read_table(b,36,false);
@@ -202,9 +328,10 @@ Json CmDecoder::decode_pages(const Bytes& b) const {
             // other status fields need a separately verified layout.
             if (status->version==4) return result;
             auto& health=result["health"];
-            health["tapeAlertFlagsHex"]=hex(b,a+4,8);
             Json flags=Json::array();
-            for (unsigned bit=0;bit<64;++bit) if (b[a+4+bit/8]&(0x80>>(bit%8))) flags.push_back(bit+1);
+            for (unsigned bit=0;bit<64;++bit) if (b[a+4+bit/8]&(0x80>>(bit%8))) flags.push_back(detail::tapealert_name(bit+1));
+            health["tapeAlertClear"]=flags.empty();
+            health["tapeAlertSource"]="CM cartridge-status flags";
             if (!flags.empty()) health["tapeAlertFlags"]=std::move(flags);
             const auto unloaded=be16(b,a+16);
             health["unloadStatusCode"]=unloaded;

@@ -1,4 +1,11 @@
 // Copyright (c) 2026 GazillaByte. SPDX-License-Identifier: MIT
+/**
+ * @file src/probe.cpp
+ * @brief Run the desktop reader diagnostic executable.
+ * @details Exercises discovery, identity reporting and reader diagnostics outside the tray UI. It uses the same reader framework and log rather than interpreting application pages inside a DLL. Diagnostic output is local runtime evidence and is not a reusable cartridge fixture.
+ *
+ * Implementation keeps platform/transport side effects within this layer and propagates operation failures to its caller.
+ */
 #include "discovery.h"
 #include "logging.h"
 #include <iostream>

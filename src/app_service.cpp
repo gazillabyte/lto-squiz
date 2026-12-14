@@ -1,6 +1,14 @@
 // Copyright (c) 2026 GazillaByte. SPDX-License-Identifier: MIT
+/**
+ * @file src/app_service.cpp
+ * @brief Coordinate capture metadata, saved reports and desktop delivery.
+ * @details Creates validated reports from raw memory, manages local persistence and separates scan success from HTTP delivery. CM write consent is a current-user registry DWORD that defaults off; upload credentials remain in Credential Manager. Chip tracking suppresses unchanged-tape polling without suppressing explicit manual refreshes.
+ *
+ * Implementation keeps platform/transport side effects within this layer and propagates operation failures to its caller.
+ */
 #include "app_service.h"
-#include "cm_decode.h"
+#include "json_upload.h"
+#include <squiz/report.hpp>
 #include "connection_store.h"
 #include <windows.h>
 #include <shlobj.h>
@@ -105,6 +113,19 @@ std::wstring wide(const std::string& value) {
     MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, value.data(), static_cast<int>(value.size()), result.data(), size);
     return result;
 }
+bool load_cm_updates_enabled(const wchar_t* key) {
+    DWORD value{},size=sizeof(value);
+    return RegGetValueW(HKEY_CURRENT_USER,key,L"CMUpdatesEnabled",RRF_RT_REG_DWORD,nullptr,&value,&size)==ERROR_SUCCESS && value==1;
+}
+void save_cm_updates_enabled(bool enabled,const wchar_t* key) {
+    HKEY handle{};
+    if(RegCreateKeyExW(HKEY_CURRENT_USER,key,0,nullptr,0,KEY_SET_VALUE,nullptr,&handle,nullptr)!=ERROR_SUCCESS)
+        throw std::runtime_error("Cannot open CM update registry settings");
+    const DWORD value=enabled?1:0;
+    const auto status=RegSetValueExW(handle,L"CMUpdatesEnabled",0,REG_DWORD,reinterpret_cast<const BYTE*>(&value),sizeof(value));
+    RegCloseKey(handle);
+    if(status!=ERROR_SUCCESS)throw std::runtime_error("Cannot save CM update registry setting");
+}
 bool valid_poll_interval(int value) { return value == 5 || value == 10 || value == 20 || value == 30; }
 std::filesystem::path data_directory() {
     PWSTR raw{};
@@ -161,7 +182,7 @@ Report create_report(const Discovery& result, const std::vector<uint8_t>& memory
     if (result.cm_status != CmStatus::detected || !result.cm_info) throw std::runtime_error("Structured CM identity is unavailable");
     Report report;
     report.chip_id = chip_id(result);
-    report.filename = report.chip_id + ".json";
+    report.filename = report.chip_id + report_file_extension;
     GUID id{};
     if (FAILED(CoCreateGuid(&id))) throw std::runtime_error("Cannot create read event identifier");
     wchar_t guid[40]{};
@@ -171,8 +192,8 @@ Report create_report(const Discovery& result, const std::vector<uint8_t>& memory
     GetSystemTime(&now);
     char captured[32]{};
     snprintf(captured, sizeof(captured), "%04u-%02u-%02uT%02u:%02u:%02u.%03uZ", now.wYear, now.wMonth, now.wDay, now.wHour, now.wMinute, now.wSecond, now.wMilliseconds);
-    const CmDecoder decoder;
-    report.json=decoder.create_json(memory,{utf8(result.reader),report.event_id,captured,report.chip_id,result.cm_info->type});
+    report.json=ReportBuilder{}.from_raw_cm(memory,
+        {utf8(result.reader),report.event_id,captured,report.chip_id,result.cm_info->type}).dump(2)+"\n";
     return report;
 }
 std::wstring scan_notification(const Report& report,const std::string& callback_message) {
@@ -203,73 +224,30 @@ std::wstring scan_notification(const Report& report,const std::string& callback_
     return message;
 }
 bool ChipTracker::changed(const Discovery& result, bool force_read) {
-    if (result.cm_status == CmStatus::not_detected || result.reader.empty()) { present_.clear(); return false; }
+    // A missed RF poll or temporary removal does not mean this is a new tape.
+    // Keep the last scanned identity until another identity or an explicit retry.
+    if (result.cm_status == CmStatus::not_detected || result.reader.empty()) return false;
     if (result.cm_status != CmStatus::detected || !result.cm_info) return false;
     auto id = chip_id(result);
     if (present_ == id && !force_read) return false;
     present_ = std::move(id);
     return true;
 }
-void ChipTracker::read_failed(const std::string& id) { if (present_ == id) present_.clear(); }
 HttpResponse send_report(const HttpRequest& request, const std::atomic_bool* cancelled) {
     return send_report_with_progress(request,cancelled,{});
 }
 HttpResponse send_report_with_progress(const HttpRequest& request, const std::atomic_bool* cancelled,const UploadProgress& progress) {
     validate_endpoint(request.settings.endpoint);
-    curl_ready();
-    std::unique_ptr<CURL, decltype(&curl_easy_cleanup)> curl(curl_easy_init(), curl_easy_cleanup);
-    if (!curl) return {0, L"Cannot initialize upload"};
-    curl_slist* list{};
-    for (const auto& value : {std::string("Content-Type: application/json"), std::string("Accept: application/json"),
-        "Idempotency-Key: " + request.report.event_id, "X-File-Name: " + request.report.filename}) {
-        auto* updated = curl_slist_append(list, value.c_str());
-        if (!updated) { curl_slist_free_all(list); return {0, L"Cannot prepare upload headers"}; }
-        list = updated;
-    }
-    std::unique_ptr<curl_slist, decltype(&curl_slist_free_all)> headers(list, curl_slist_free_all);
-    auto endpoint = utf8(request.settings.endpoint), user = utf8(request.settings.user_id), password = utf8(request.settings.password);
-    const auto option = [&](auto key, auto value) {
-        if (curl_easy_setopt(curl.get(), key, value) != CURLE_OK) throw std::runtime_error("Cannot configure HTTP upload");
-    };
-    option(CURLOPT_URL, endpoint.c_str());
-    option(CURLOPT_PROTOCOLS_STR, "https");
-    option(CURLOPT_POST, 1L);
-    option(CURLOPT_POSTFIELDS, request.report.json.c_str());
-    option(CURLOPT_POSTFIELDSIZE_LARGE, static_cast<curl_off_t>(request.report.json.size()));
-    option(CURLOPT_HTTPHEADER, headers.get());
-    option(CURLOPT_HTTPAUTH, static_cast<long>(CURLAUTH_BASIC));
-    option(CURLOPT_USERNAME, user.c_str());
-    option(CURLOPT_PASSWORD, password.c_str());
-    option(CURLOPT_USERAGENT, "LTO-Squiz/1.0.1");
-    option(CURLOPT_FOLLOWLOCATION, 0L);
-    option(CURLOPT_CONNECTTIMEOUT, 10L);
-    option(CURLOPT_TIMEOUT, 30L);
-    option(CURLOPT_SSL_VERIFYPEER, 1L);
-    option(CURLOPT_SSL_VERIFYHOST, 2L);
-    option(CURLOPT_NOSIGNAL, 1L);
-    option(CURLOPT_WRITEFUNCTION, +[](char*, size_t size, size_t count, void*) -> size_t { return size*count; });
-    option(CURLOPT_NOPROGRESS, 0L);
-    struct Transfer { const std::atomic_bool* cancelled; const UploadProgress& progress; } transfer{cancelled,progress};
-    option(CURLOPT_XFERINFODATA, &transfer);
-    option(CURLOPT_XFERINFOFUNCTION, +[](void* data, curl_off_t, curl_off_t, curl_off_t total, curl_off_t sent) -> int {
-        const auto& state=*static_cast<Transfer*>(data);
-        if (state.cancelled && state.cancelled->load()) return 1;
-        // Never let a C++ exception escape through libcurl's C callback.
-        try { if (state.progress && total>0 && sent>=0) state.progress(static_cast<uint64_t>(sent),static_cast<uint64_t>(total)); }
-        catch (...) { return 1; }
-        return 0;
-    });
-    const auto code = curl_easy_perform(curl.get());
-    SecureZeroMemory(password.data(), password.size());
-    if (code != CURLE_OK) return {0, wide(curl_easy_strerror(code))};
-    long status{};
-    curl_easy_getinfo(curl.get(), CURLINFO_RESPONSE_CODE, &status);
-    return {status, {}};
+    JsonUpload upload{utf8(request.settings.endpoint),utf8(request.settings.user_id),utf8(request.settings.password),
+        request.report.json,request.report.event_id,request.report.filename,{}};
+    struct ClearPassword { std::string& value; ~ClearPassword(){SecureZeroMemory(value.data(),value.size());} } clear{upload.password};
+    const auto response=upload_json(upload,[&]{return cancelled && cancelled->load();},progress);
+    return {response.status,wide(response.error)};
 }
 Delivery deliver_report(const Report& report, const Settings& settings, const std::filesystem::path& directory,
     const std::atomic_bool* cancelled, const HttpTransport& transport, const std::function<void()>& on_saved) {
     // A single fixed-format chip ID supplies the filename, never server/user text.
-    if (report.chip_id.size() != 8 || report.chip_id.find_first_not_of("0123456789ABCDEF") != std::string::npos || report.filename != report.chip_id + ".json")
+    if (report.chip_id.size() != 8 || report.chip_id.find_first_not_of("0123456789ABCDEF") != std::string::npos || report.filename != report.chip_id + report_file_extension)
         throw std::runtime_error("Invalid chip-ID filename");
     atomic_write(directory/wide(report.filename), report.json);
     if (on_saved) on_saved();

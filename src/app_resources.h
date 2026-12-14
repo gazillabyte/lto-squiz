@@ -1,4 +1,11 @@
 // Copyright (c) 2026 GazillaByte. SPDX-License-Identifier: MIT
+/**
+ * @file src/app_resources.h
+ * @brief Assign stable Windows dialog, control, icon and localized-string identifiers.
+ * @details These identifiers bind resource templates to desktop code and property-grid descriptions. Dialog identifiers start at 100 and remain stable across instances; new identifiers must not collide with the numeric grid-field string ranges in app.rc.
+ *
+ * Declarations document caller responsibilities and ownership at the interface boundary.
+ */
 #pragma once
 #define IDI_LTO_SQUIZ 101
 #define IDD_CONNECTION 100
@@ -42,6 +49,7 @@
 #define IDC_SCAN_TABS 1007
 
 #define ID_SCAN_DETACH 40002
+#define ID_OPTIONS_CM_UPDATES 40003
 
 #define IDS_SCAN_TITLE 2819
 
@@ -66,6 +74,7 @@
 #define IDS_SCAN_UPLOAD_SKIPPED 2834
 #define IDS_SCAN_CALLBACK_OK 2835
 #define IDS_SCAN_CALLBACK_FAILED 2836
+#define IDS_SAVED_REPORT 2837
 
 // Manufacturer artwork supplied for the property grid and torn-window icons.
 #define IDI_MFR_ADIC 2100
@@ -98,3 +107,20 @@
 #define IDI_MFR_TDK 2127
 #define IDI_MFR_UNKNOWN 2128
 #define IDI_MFR_VERBATIM 2129
+
+#define IDD_CM_REGISTRATION 103
+#define IDC_CM_REGISTRATION_GRID 1010
+#define IDS_CM_UPDATE_MENU 3400
+#define IDS_CM_REGISTRATION_TITLE 3401
+#define IDS_CM_BARCODE_LABEL 3402
+#define IDS_CM_BARCODE_HELP 3403
+#define IDS_CM_WRITE 3404
+#define IDS_CM_CANCEL 3405
+#define IDS_CM_UNASSIGNED 3406
+#define IDS_CM_OWNER_LABEL 3407
+#define IDS_CM_RESELLER_LABEL 3408
+#define IDS_CM_ORDER_LABEL 3409
+#define IDS_CM_UUID_HELP 3410
+#define IDS_OPTIONS_MENU 3411
+#define IDS_CM_UPDATED_TITLE 3412
+#define IDS_CM_UPDATED_MESSAGE 3413
