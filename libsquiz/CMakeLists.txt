@@ -1,6 +1,6 @@
 # Copyright (c) 2026 GazillaByte. SPDX-License-Identifier: MIT
 cmake_minimum_required(VERSION 3.24)
-project(libsquiz VERSION 1.0.2 LANGUAGES CXX)
+project(libsquiz VERSION 1.0.3 LANGUAGES CXX)
 if(PROJECT_IS_TOP_LEVEL AND MSVC)
   set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 endif()

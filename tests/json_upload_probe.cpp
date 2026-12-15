@@ -8,15 +8,20 @@
  */
 // Integration-test helper; not installed or shipped.
 #include "json_upload.h"
+#include <squiz/decoder.hpp>
 #include <nlohmann/json.hpp>
 #include <iostream>
 int main(int argc,char** argv){
     if(argc!=4)return 2;
-    squiz::JsonUpload request{argv[1],"test-user","test-password",
-        "{\"creator\":\"LTO Squiz\",\"label\":\"synthetic caf\u00e9\"}\n",
-        "00000000-0000-4000-8000-000000000001","synthetic-report.squiz",std::string(argv[2])=="-"?"":argv[2]};
+    std::vector<uint8_t> raw(4096);raw[0]=1;raw[1]=2;raw[2]=3;raw[3]=4;raw[4]=4;raw[5]=4;raw[7]=1;
+    squiz::ReportMetadata metadata;metadata.scanner=u8"Synthetic caf\u00e9 reader";metadata.schema_version="1.0";
+    metadata.transport=squiz::ScanTransport::Rfid;metadata.read_status=squiz::ReadStatus::Complete;
+    const auto json=squiz::CmDecoder{}.create_json(squiz::CmRead{raw,{}},metadata);
+    const auto report=squiz::CmDecoder{}.parse_json(json);
+    squiz::JsonUpload request{argv[1],"test-user","test-password",json,
+        report["metadata"]["eventid"].get<std::string>(),"01020304.squiz",std::string(argv[2])=="-"?"":argv[2]};
     try{
         const auto result=squiz::upload_json(request,[&]{return std::string(argv[3])=="cancel";});
-        std::cout<<nlohmann::json({{"status",result.status},{"error",result.error}}).dump()<<'\n';return 0;
+        std::cout<<nlohmann::json({{"status",result.status},{"error",result.error},{"success",result.successful()},{"accepted",result.accepted},{"outcome",result.outcome},{"message",result.message},{"notes",result.notes}}).dump()<<'\n';return 0;
     }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
 }

@@ -51,3 +51,11 @@ Double-click a `.squiz` file in Explorer. Its grid opens without polling readers
 The portable executable registers a per-user file association; the MSIX declares the association. Windows may retain a previously chosen default application. Legacy `.json` reports can be opened explicitly with LTO Squiz; general `.json` ownership is unchanged.
 
 See [optional CM updates](Squiz-CM-Updates), [uploads](Connection-Settings-and-Uploads) and [reports](Reports-and-JSON).
+
+## Report format and time display in 1.0.3
+
+The desktop uses the exact same complete-report creator as the Windows/Linux CLI. View recognized application data under Tape > Applications > LTFS / Squiz. Standard user-medium labels are shown by name even without an LTFS marker; unrecognized application records retain their attribute metadata and raw payload under Unknown Applications.
+
+Scan, last-scan and dispatch epoch timestamps display in the local timezone with an offset. Saved `.squiz` files and uploaded JSON retain integer UTC epoch seconds. LTFS date text without a recorded timezone is left unchanged. Opening a saved report does not create a new scan event or rewrite its timestamps.
+
+The format now places scanner/model, schema/software version, event UUID and creation time under `metadata`; LTFS and Squiz move to `tape.app.ltfs` and `tape.app.squiz`. Configure receiving systems for these paths before enabling uploads. Host/library enrichment fields are no longer included.

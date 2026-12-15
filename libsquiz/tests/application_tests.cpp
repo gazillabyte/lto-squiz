@@ -64,7 +64,7 @@ int main(){try{
     auto off=u;off.requested=false;rejects([&]{update_mam_application(attributes,off,read,write);});check(!reads && !writes,"Default-off operation touched transport");
     const auto verified=update_mam_application(attributes,u,read,write);check(reads==2 && writes==1 && verified.count(squiz_attribute_id),"Verified update did not execute exactly once");
     const auto parameters=squiz_write_parameter_list(created);check(parameters.size()==137 && parameters[3]==133 && parameters[4]==0x17 && parameters[5]==0 && parameters[8]==128,"WRITE ATTRIBUTE framing changed");
-    check(CmDecoder{}.decode_mam_attributes(verified)["tape"]["squiz"]["lastscanuuid"]==application_uuid_string(u.last_scan),"MAM report omitted Squiz data");
+    check(CmDecoder{}.decode_mam_attributes(verified)["tape"]["app"]["squiz"]["lastscanuuid"]==application_uuid_string(u.last_scan),"MAM report omitted Squiz data");
     state=attributes;state[0x0401].bytes[0]='Y';writes=0;rejects([&]{update_mam_application(attributes,u,read,write);});check(!writes,"Stale identity was written");
     state=attributes;rejects([&]{update_mam_application(attributes,u,read,[&](const Bytes&){++writes;});});check(writes==1,"Mismatch caused a write retry");
     state=attributes;state[squiz_attribute_id]={2,bytes};writes=0;rejects([&]{update_mam_application(state,u,read,write);});check(!writes,"Localized text data overwritten");
@@ -81,7 +81,10 @@ int main(){try{
     rejects([&]{update_mam_application(capacity_attributes,u,read,[&](const Bytes& p){++writes;state[squiz_attribute_id]={1,p};state[4].bytes.pop_back();});});
     check(writes==1,"Malformed capacity caused a write retry");
     state=capacity_attributes;
-    rejects([&]{update_mam_application(capacity_attributes,u,read,[&](const Bytes& p){state[squiz_attribute_id]={1,p};state[0x0401].bytes[0]='Z';});});
+    writes=0;bool detailed_mismatch=false;
+    try{update_mam_application(capacity_attributes,u,read,[&](const Bytes& p){++writes;state[squiz_attribute_id]={1,p};state[0x0401].bytes[0]='Z';});}
+    catch(const std::exception& e){const std::string message=e.what();detailed_mismatch=message.find("attribute 0x0401: content differs at byte 0")!=std::string::npos && message.find("write may have completed")!=std::string::npos;}
+    check(detailed_mismatch && writes==1,"Mismatch diagnostics lost the attribute/offset or retried a write");
     state=capacity_attributes;state[squiz_attribute_id]={1,Bytes(128,'A')};writes=0;
     rejects([&]{update_mam_application(state,u,read,write);});check(!writes,"Foreign ASCII payload overwritten");
     auto raw=raw_fixture();const auto plan=plan_raw_application_update(raw,u);
@@ -90,7 +93,7 @@ int main(){try{
     auto simulated=raw;for(const auto n:plan.blocks){check(n>7 && n<255,"Unsafe RF block");std::copy_n(plan.after.begin()+n*32,32,simulated.begin()+n*32);}
     check(simulated==plan.after,"Raw block plan did not reproduce after-image");
     const auto next=plan_raw_application_update(plan.after,u);check(decode_application_data(raw_squiz_payload(next.after)).update_counter==2,"Raw update counter not incremented");
-    check(CmDecoder{}.decode(next.after)["tape"]["squiz"]["updatecounter"]==2,"Raw report omitted Squiz data");
+    check(CmDecoder{}.decode(next.after)["tape"]["app"]["squiz"]["updatecounter"]==2,"Raw report omitted Squiz data");
     // Existing LTFS application records and partition selectors remain byte-exact.
     auto ltfs=raw_fixture();word(ltfs,256,0x1200);word(ltfs,262,3616);seal_page(ltfs,256,16);
     word(ltfs,512,0x1200);word(ltfs,514,3104);std::copy_n("MAM002",6,ltfs.begin()+516);

@@ -94,7 +94,7 @@ int wmain(int argc, wchar_t** argv) {
         if (argc == 2 && wcscmp(argv[1],L"--stop-tray") == 0) return stop_tray();
         if (argc == 2 && wcscmp(argv[1],L"--reader-status") == 0) return reader_status();
         squiz::Log log;
-        log.write(L"LTO Squiz 1.0.1 diagnostic probe launch.");
+        log.write(L"LTO Squiz 1.0.3 diagnostic probe launch.");
         auto directory = squiz::reader_directory(squiz::executable_directory());
         std::filesystem::path raw_output;
         for (int i=1;i<argc;++i) {

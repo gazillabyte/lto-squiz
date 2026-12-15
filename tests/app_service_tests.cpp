@@ -102,7 +102,7 @@ int main() {
         memory[0]=1; memory[1]=2; memory[2]=3; memory[3]=4; memory[4]=4; memory[5]=4; memory[7]=1;
         const auto report = create_report(chip,memory);
         const auto body = nlohmann::ordered_json::parse(report.json);
-        require(body.at("creator") == "LTO Squiz", "Reports must identify their creator");
+        require(body.at("metadata").at("creator") == "LTO Squiz", "Reports must identify their creator");
         require(report.filename == "01020304.squiz" && body["tape"]["cm"]["bytecount"] == 4096, "Raw report/filename mismatch");
         require(!body["tape"].contains("ltogeneration") && !body.contains("ltfs"), "Unknown generation and LTFS must be omitted");
         require(!body.contains("barcode") && !body["tape"].contains("manufacturer") && !body.contains("mam") && !body.contains("mamavailability"), "Sections without data must be omitted");
@@ -123,7 +123,7 @@ int main() {
         auto details = body;
         details["tape"]["ltogeneration"] = 6;
         details["tape"]["usagecount"] = "0";
-        details["ltfs"] = {{"isltfs",true}};
+        details["tape"]["app"]["ltfs"] = {{"isltfs",true}};
         auto described = report; described.json = details.dump();
         require(scan_notification(described).find(L"LTO-6 | LTFS\nUsage count: 0") != std::wstring::npos, "Completion balloon must include available details and zero counts");
         details["tape"]["ltogeneration"] = 4; described.json = details.dump();
@@ -161,11 +161,13 @@ int main() {
         int calls = 0;
         bool local_saved = false;
         long status = 202;
+        bool accepted = true;
+        std::wstring receipt;
         const HttpTransport transport = [&](const HttpRequest& request, const std::atomic_bool*) {
             ++calls;
             require(local_saved,"Scan completion must precede HTTP delivery");
             require(request.report.json == report.json && request.settings.user_id == L"user" && request.settings.password == L"secret", "Upload request differs from saved JSON or credentials");
-            return HttpResponse{status,{}};
+            return HttpResponse{status,{},receipt,accepted};
         };
         Settings settings;
         auto delivery = deliver_report(report,settings,directory,nullptr,transport,[&] {
@@ -179,6 +181,13 @@ int main() {
         settings.endpoint=L"https://example.invalid/ingest"; settings.user_id=L"user"; settings.password=L"secret";
         delivery = deliver_report(report,settings,directory,nullptr,transport);
         require(delivery.success && delivery.sent && calls == 1, "2xx must indicate upload success");
+        receipt=L"updated\nReport updated.\nExisting tape matched.";
+        delivery=deliver_report(report,settings,directory,nullptr,transport);
+        require(delivery.success && delivery.server_message.find("Report updated.")!=std::string::npos && delivery.message.find(L"Existing tape matched.")!=std::wstring::npos,"Server receipt not passed to desktop details/notification");
+        accepted=false;
+        delivery=deliver_report(report,settings,directory,nullptr,transport);
+        require(!delivery.success && !delivery.sent && !delivery.server_message.empty(),"2xx logical rejection ignored or server text lost");
+        accepted=true;
         for (long failure : {302L,401L,500L}) {
             status = failure;
             delivery = deliver_report(report,settings,directory,nullptr,transport);

@@ -16,6 +16,7 @@
 #include <curl/curl.h>
 #include <nlohmann/json.hpp>
 #include <fstream>
+#include <chrono>
 #include <iomanip>
 #include <memory>
 #include <mutex>
@@ -183,17 +184,16 @@ Report create_report(const Discovery& result, const std::vector<uint8_t>& memory
     Report report;
     report.chip_id = chip_id(result);
     report.filename = report.chip_id + report_file_extension;
-    GUID id{};
-    if (FAILED(CoCreateGuid(&id))) throw std::runtime_error("Cannot create read event identifier");
-    wchar_t guid[40]{};
-    StringFromGUID2(id, guid, 40);
-    report.event_id = utf8(std::wstring(guid+1, 36));
-    SYSTEMTIME now{};
-    GetSystemTime(&now);
-    char captured[32]{};
-    snprintf(captured, sizeof(captured), "%04u-%02u-%02uT%02u:%02u:%02u.%03uZ", now.wYear, now.wMonth, now.wDay, now.wHour, now.wMinute, now.wSecond, now.wMilliseconds);
-    report.json=ReportBuilder{}.from_raw_cm(memory,
-        {utf8(result.reader),report.event_id,captured,report.chip_id,result.cm_info->type}).dump(2)+"\n";
+    const auto fields=CmDecoder{}.decode(memory);
+    if(fields.at("tape").at("cm").at("chipid")!=report.chip_id || fields.at("tape").at("cm").at("type")!=result.cm_info->type)
+        throw std::runtime_error("Raw CM header does not match detected chip identity");
+    ReportMetadata metadata;metadata.scanner=utf8(result.reader);metadata.schema_version="1.0";
+    metadata.software_version=LTO_SQUIZ_VERSION;metadata.transport=ScanTransport::Rfid;
+    metadata.read_status=ReadStatus::Complete;metadata.cm_updated=TruthValue::False;
+    metadata.leader_loaded=TruthValue::Inapplicable;
+    const auto document=CmDecoder{}.parse_json(CmDecoder{}.create_json(CmRead{memory,{}},metadata));
+    report.event_id=document.at("metadata").at("eventid").get<std::string>();
+    report.json=document.dump(2)+"\n";
     return report;
 }
 std::wstring scan_notification(const Report& report,const std::string& callback_message) {
@@ -202,7 +202,7 @@ std::wstring scan_notification(const Report& report,const std::string& callback_
     std::wstring message = L"Scan successful.\nChip: " + wide(report.chip_id);
     if (tape.contains("ltogeneration") && tape["ltogeneration"].is_number_integer())
         message += L" | LTO-" + std::to_wstring(tape["ltogeneration"].get<int>());
-    if (body.contains("ltfs") && body["ltfs"].value("isltfs",false) &&
+    if (tape.value("app",nlohmann::ordered_json::object()).value("ltfs",nlohmann::ordered_json::object()).value("isltfs",false) &&
         tape.value("ltogeneration",0) >= 5) message += L" | LTFS";
     if (tape.contains("usagecount") && (tape["usagecount"].is_number_unsigned() || tape["usagecount"].is_number_integer()))
         message += L"\nUsage count: " + std::to_wstring(tape["usagecount"].get<uint64_t>());
@@ -242,7 +242,7 @@ HttpResponse send_report_with_progress(const HttpRequest& request, const std::at
         request.report.json,request.report.event_id,request.report.filename,{}};
     struct ClearPassword { std::string& value; ~ClearPassword(){SecureZeroMemory(value.data(),value.size());} } clear{upload.password};
     const auto response=upload_json(upload,[&]{return cancelled && cancelled->load();},progress);
-    return {response.status,wide(response.error)};
+    return {response.status,wide(response.error),wide(upload_receipt_text(response)),response.accepted};
 }
 Delivery deliver_report(const Report& report, const Settings& settings, const std::filesystem::path& directory,
     const std::atomic_bool* cancelled, const HttpTransport& transport, const std::function<void()>& on_saved) {
@@ -256,9 +256,10 @@ Delivery deliver_report(const Report& report, const Settings& settings, const st
     validate_endpoint(settings.endpoint);
     if (settings.user_id.empty() || settings.password.empty()) return {false, false, L"Upload credentials are missing; local JSON retained."};
     const auto response = transport({settings, report}, cancelled);
-    if (!response.error.empty()) return {false, false, L"Upload failed: " + response.error + L". Local JSON retained."};
-    if (response.status < 200 || response.status >= 300)
-        return {false, false, L"Upload failed: HTTP " + std::to_wstring(response.status) + L". Local JSON retained."};
-    return {true, true, wide(report.filename) + L" uploaded successfully (HTTP " + std::to_wstring(response.status) + L")."};
+    const auto receipt=response.receipt.empty()?std::wstring{}:L"\n"+response.receipt;
+    if (!response.error.empty()) return {false,false,L"Upload failed: HTTP "+std::to_wstring(response.status)+L". "+response.error+L". Local JSON retained."+receipt,utf8(response.receipt)};
+    if (response.status<200 || response.status>=300 || !response.accepted)
+        return {false,false,L"Upload failed: HTTP "+std::to_wstring(response.status)+(response.accepted?L"":L"; endpoint did not accept the report")+L". Local JSON retained."+receipt,utf8(response.receipt)};
+    return {true,true,wide(report.filename)+L" uploaded successfully (HTTP "+std::to_wstring(response.status)+L")."+receipt,utf8(response.receipt)};
 }
 }

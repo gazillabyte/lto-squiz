@@ -10,10 +10,21 @@
 #include <exception>
 int main() {
     const squiz::MamAttributes attributes{{0x0400,{1,{'T','E','S','T',' ',' ',' ',' '}}}};
-    const squiz::CmCapture capture{"Synthetic reader","synthetic-event","2020-01-01T00:00:00Z",{},0};
     try {
-        const auto report = squiz::ReportBuilder{}.from_mam_attributes(attributes,capture);
+        std::vector<uint8_t> raw(4096);raw[0]=1;raw[1]=2;raw[2]=3;raw[3]=4;raw[4]=4;raw[5]=4;raw[7]=1;
+        const auto pure=squiz::CmDecoder{}.create_json(raw);
+        const auto fields=nlohmann::ordered_json::parse(pure);
+        if(fields.at("tape").at("cm").at("chipid")!="01020304" || fields.contains("scantimestamp") || pure!=squiz::CmDecoder{}.create_json(raw))return 1;
+        const auto identified=nlohmann::ordered_json::parse(squiz::CmDecoder{}.create_json(raw,"Kmoon ACR122","1.0"));
+        if(identified.begin().key()!="metadata" || identified.at("metadata").at("scanner")!="Kmoon ACR122" || identified.at("metadata").at("schemaversion")!="1.0")return 1;
+        squiz::ReportMetadata metadata;metadata.scanner="Synthetic RFID";metadata.schema_version="1.0";
+        metadata.cm_updated=squiz::TruthValue::True;metadata.leader_loaded=squiz::TruthValue::Inapplicable;
+        const auto generated=nlohmann::ordered_json::parse(squiz::CmDecoder{}.create_json(raw,metadata));
+        if(generated["metadata"]["cmupdated"]!=true || generated["metadata"]["leaderloaded"]!="inapplicable" ||
+            !generated["metadata"]["scantimestamp"].is_number_integer() || generated["metadata"]["eventid"].get<std::string>().size()!=36)return 1;
+        const auto report = squiz::CmDecoder{}.parse_json(squiz::CmDecoder{}.create_json(
+            squiz::CmRead{std::map<uint8_t,squiz::MamAttributes>{{0,attributes}},{}},metadata));
         return report.at("tape").at("manufacturer")=="TEST" &&
-            report.at("creator")=="LTO Squiz" ? 0 : 1;
+            report.at("metadata").at("creator")=="LTO Squiz" ? 0 : 1;
     } catch(const std::exception&) { return 1; }
 }

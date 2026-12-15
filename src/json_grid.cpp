@@ -9,6 +9,8 @@
 #include "json_grid.h"
 #include <nlohmann/json.hpp>
 #include <charconv>
+#include <ctime>
+#include <limits>
 namespace squiz {
 namespace {
 using Json=nlohmann::ordered_json;
@@ -31,6 +33,13 @@ JsonGridNode node(const std::string& name,const Json& value,const std::string& p
 }
 bool json_grid_is_ltfs(const std::vector<JsonGridNode>& nodes) {
     bool marker=false; unsigned generation=0;
+    // Current reports nest applications under tape; retain old saved-file badges.
+    for(const auto& section:nodes) if(section.name=="tape")
+        for(const auto& app:section.children) if(app.name=="app")
+            for(const auto& format:app.children) if(format.name=="ltfs")
+                for(const auto& field:format.children)
+                    if(field.name=="isltfs" && field.boolean && field.value=="true")marker=true;
+
     for (const auto& section:nodes) {
         if (section.name=="ltfs") for (const auto& field:section.children)
             if (field.name=="isltfs" && field.boolean && field.value=="true") marker=true;
@@ -44,6 +53,25 @@ bool json_grid_is_ltfs(const std::vector<JsonGridNode>& nodes) {
 }
 std::string json_grid_display_value(const JsonGridNode& node) {
     auto value=node.value;
+    const bool epoch=node.name=="scantimestamp" || node.name=="lastscantimestamp" || node.name=="dispatchtimestamp";
+    if(epoch && node.numeric) {
+        int64_t seconds{};
+        const auto parsed=std::from_chars(value.data(),value.data()+value.size(),seconds);
+        if(parsed.ec!=std::errc{} || parsed.ptr!=value.data()+value.size() || seconds<0 ||
+            (seconds==0 && node.name!="scantimestamp"))return value;
+        // Convert at display time using the operating system's local timezone/DST.
+        const auto timestamp=static_cast<std::time_t>(seconds);
+        if(static_cast<int64_t>(timestamp)!=seconds)return value;
+        std::tm local{};
+#ifdef _WIN32
+        if(localtime_s(&local,&timestamp)!=0)return value;
+#else
+        if(!localtime_r(&timestamp,&local))return value;
+#endif
+        char text[96]{};
+        if(std::strftime(text,sizeof(text),"%Y-%m-%d %H:%M:%S %z",&local))return text;
+        return value;
+    }
     if (!node.numeric || value.empty()) return value;
     const size_t start=(value[0]=='-' || value[0]=='+')?1:0;
     const size_t end=value.find_first_of(".eE");

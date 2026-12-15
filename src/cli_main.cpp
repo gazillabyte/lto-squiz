@@ -60,7 +60,12 @@ int live(const cli::Config& c,bool verbose){
             spdlog::debug("Reading MAM partition {}",unsigned(partition));
             partitions[partition]=CmDecoder{}.parse_mam_attributes(partition==0?bytes:scsi::read_attributes(*drive.device,partition));
         }
-        auto report=cli::make_report(CmDecoder().parse_mam_attributes(bytes),drive.info,drive.config.device,slot,c.changer,drive.config.element,captured_at,partitions);
+        TruthValue leader=TruthValue::Unknown;
+        try {
+            const auto state=scsi::tape_status(*drive.device);
+            if(state.valid)leader=state.threaded?TruthValue::True:TruthValue::False;
+        }catch(const std::exception& e){spdlog::debug("Leader state unavailable: {}",e.what());}
+        auto report=cli::make_report(CmDecoder().parse_mam_attributes(bytes),drive.info.vendor+" "+drive.info.product,partitions,leader);
         if(!drive.info.serial.empty() && report.value("tape",cli::Json::object()).value("serial",std::string{})==drive.info.serial)
             spdlog::warn("MAM cartridge serial equals the drive serial; cartridge identity may be unreliable. Library report names use the physical barcode when available.");
         if(verbose)spdlog::info("{}: {}",drive.config.device,cli::cm_read_summary(report));
@@ -71,7 +76,7 @@ int live(const cli::Config& c,bool verbose){
         if(!c.read_only){
             if(cancelled())throw std::runtime_error("Scan cancelled before CM update");
             ApplicationUpdate update;update.requested=true;
-            update.last_scan=application_uuid(report.at("eventid").get<std::string>());
+            update.last_scan=application_uuid(report.at("metadata").at("eventid").get<std::string>());
             const auto seconds=std::chrono::duration_cast<std::chrono::seconds>(captured_at.time_since_epoch()).count();
             if(seconds<=0)throw std::runtime_error("CM update requires a valid UTC timestamp");
             update.last_scan_timestamp=static_cast<uint64_t>(seconds);
@@ -82,22 +87,30 @@ int live(const cli::Config& c,bool verbose){
                 report.value("barcode",cli::Json::object()).value("value",std::string{});
             spdlog::info("Explicit Squiz CM update requested; writing private attribute 0x1700");
             const auto verified=scsi::update_application(*drive.device,attributes,update,c.timeout);
-            report["tape"]["squiz"]=decode_squiz_attribute(verified);
+            partitions[0]=verified;
+            ReportMetadata metadata;metadata.scanner=drive.info.vendor+" "+drive.info.product;metadata.schema_version="1.0";
+            metadata.software_version=LTO_SQUIZ_VERSION;metadata.transport=ScanTransport::Scsi;
+            metadata.read_status=ReadStatus::Complete;metadata.cm_updated=TruthValue::True;metadata.leader_loaded=leader;
+            report=CmDecoder{}.parse_json(CmDecoder{}.create_json(CmRead{partitions,report.dump()},metadata));
             spdlog::info("Squiz CM update verified");
         }
         return report;
     };
     const auto deliver=[&](const cli::Json& report){
         if(report.is_null())return;
-        spdlog::debug("Saving report event {}",report.at("eventid").get<std::string>());
+        spdlog::debug("Saving report event {}",report.at("metadata").at("eventid").get<std::string>());
         const auto path=cli::save_report(report,std::filesystem::u8path(c.output_dir));spdlog::info("Saved {}",path.u8string());
         if(c.url.empty()){spdlog::debug("No HTTP endpoint configured; local delivery complete");return;}
         spdlog::debug("Uploading saved JSON report over verified HTTPS");
         const auto* secret=std::getenv(c.password_env.c_str());
-        JsonUpload request{c.url,c.user,secret?secret:"",report.dump(2)+"\n",report.at("eventid").get<std::string>(),cli::report_filename(report),c.ca_bundle};
+        JsonUpload request{c.url,c.user,secret?secret:"",report.dump(2)+"\n",report.at("metadata").at("eventid").get<std::string>(),cli::report_filename(report),c.ca_bundle};
         struct Clear {std::string& value;~Clear(){std::fill(value.begin(),value.end(),0);}} clear{request.password};
         const auto result=upload_json(request,cancelled);
-        if(result.status<200 || result.status>=300)throw UploadError("JSON saved, HTTP upload failed (status "+std::to_string(result.status)+")");
+        if(!result.outcome.empty())spdlog::info("Server outcome: {}",result.outcome);
+        if(!result.message.empty())spdlog::info("Server: {}",result.message);
+        for(const auto& note:result.notes)spdlog::info("Server note: {}",note);
+        if(!result.successful())throw UploadError("JSON saved, HTTP upload failed (status "+std::to_string(result.status)+")"+
+            (result.error.empty()?(result.accepted?std::string{}:std::string(": endpoint did not accept the report")):": "+result.error));
         spdlog::info("HTTP delivery succeeded ({})",result.status);
     };
     std::unique_ptr<scsi::Device> robot;std::vector<scsi::Element> inventory;
@@ -143,9 +156,9 @@ int live(const cli::Config& c,bool verbose){
     for(const auto& drive:drives)if(!drive.config.confirmed_mapping &&
        !scsi::drive_mapping_matches(*robot,drive.info,static_cast<uint16_t>(drive.config.element)))
         throw std::runtime_error("Cannot verify selected drive mapping; no startup tapes unloaded");
-    if(!c.allow_full_load)for(const auto& entry:scsi::inventory(*robot))
+    if(!c.allow_full_load && !c.allow_startup_unload)for(const auto& entry:scsi::inventory(*robot))
         if(entry.type==4 && entry.full && std::any_of(drives.begin(),drives.end(),[&](const auto& d){return d.config.element==entry.address;}))
-            throw std::runtime_error("CM-only library scanning requires empty selected drive bays; no startup tape unloaded");
+            throw std::runtime_error("CM-only scanning found an occupied drive; set allow_startup_unload: true to permit returning it without reading or updating its CM");
     for(const auto& drive:drives){scsi::LibraryOptions startup;startup.drive_element=static_cast<uint16_t>(drive.config.element);
         startup.transport_element=c.transport_element;startup.timeout=c.timeout;startup.execute=true;
         startup.allow_unverified_mapping=drive.config.confirmed_mapping;startup.allow_startup_unload=c.allow_startup_unload;
@@ -166,8 +179,7 @@ int live(const cli::Config& c,bool verbose){
         spdlog::debug("Selected cartridge barcode: {}",slots[i].barcode);
         cli::Json pending;
         const auto result=scsi::scan_library(*robot,*drives[index].device,plan,settings[index],
-            [&](const auto& slot,const auto&,auto){
-                if(slot.return_element>=0 && slot.return_element!=slot.address)pending["source"]["returnelement"]=slot.return_element;
+            [&](const auto&,const auto&,auto){
                 deliver(pending);
             },[](const auto& line){spdlog::info("{}",line);},cancelled,
             [&](const auto& slot,const auto& bytes,auto captured_at){pending=prepare(drives[index],&slot,bytes,captured_at);});

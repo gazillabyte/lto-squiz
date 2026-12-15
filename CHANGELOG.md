@@ -2,31 +2,74 @@
 
 
 
-## Unreleased
 
-- Explicitly require TLS 1.2 or later in the synthetic localhost HTTPS test server, including older supported Python runtimes. This is a test-fixture change after the 1.0.2 tag; application binaries are unchanged.
+
+
+
+## 1.0.3 - 2026-12-15
+
+- Define and consume structured HTTP acknowledgements with required boolean `success` and optional `outcome`, `message` and `notes`. Require HTTP 2xx plus a valid accepted receipt, bound response sizes, sanitize displayed text, and surface server feedback in desktop notifications/details and CLI output. Rewrite the endpoint contract around the current request body and response semantics.
+
+- Make Windows desktop, Windows CLI and Linux CLI call the exact same complete `CmDecoder::create_json(CmRead, ReportMetadata)` method in libsquiz, including verified-update refreshes. Remove alternate report-builder APIs and document this as a non-negotiable development rule. Never fabricate missing CMIDs or mount statistics.
+- Add `CmDecoder::parse_json()` for structural landmarks and section shapes, independent of key order and optional decoded values. Add shared-creator parity, parser, installed-SDK and raw mount-statistics regression coverage.
+- Put scanner/model, schema/software version, creator, generated event UUID and UTC epoch creation time in `metadata`. Record observed transport/read status and four-state CM-updated/leader-loaded values: true, false, unknown or inapplicable. Verified updates preserve the same scan event.
+- Move recognized application data to `tape.app.ltfs` and `tape.app.squiz`. Decode standard non-LTFS labels and host fields by name. Preserve unknown application attribute IDs, formats, access flags, sizes and exact hex payloads, including partition-specific records without duplicating shared records.
+- Remove host/library enrichment, external barcode fallbacks, current drive identifiers, device/changer/slot output and drive-dependent vendor naming from reports and the public API. Operational device information stays in logs. Use `<CMID>.squiz` when verified, otherwise `scan-<event UUID>.squiz` to avoid collisions.
+- Standardize date/time keys: `scantimestamp` replaces `capturedat` and uses integer UTC epoch seconds; `manufacturedate` replaces `manufacturedat`; `mamwrittendatetime` replaces `mamwrittenat` and preserves its recorded timezone-free text. Desktop grids show scan/last-scan/dispatch epochs as local date/time with an offset; saved/uploaded JSON retains UTC epoch integers. Keep display aliases for historical files.
+- Update desktop LTFS badges, scan notifications and CLI verbose summaries for the shared application paths. Preserve supported raw CM mount snapshots and counters; recognize coexisting LTFS and Squiz records.
+- Show exact YAML keys throughout interactive configuration and the complete final review, including automatic selections, nested drive/HTTP fields, defaults and the inverse CM-write/read_only mapping. Put full-load consent beside startup-unload permission and explain firmware requirements. CM writes remain default off.
+- Honor permitted startup unloading independently of full-load permission. Recover a host removal-lock unload failure (5/53/02) by allowing removal on the current connection and retrying unload once, then verify accessibility/return. Preserve other initiators' locks/reservations and stop on persistent or uncertain failures.
+- Improve CM write readback diagnostics with differing attribute IDs, descriptor/length changes and first content offsets without exposing payloads, retrying uncertain writes or attempting rollback. Distinguish initial CM reads from loaded-tape processing/update failures.
+- Update README, CLI/decoder/endpoint references and desktop/CLI wiki guides with format migration, timestamps, configuration and upload behavior. Set application, SDK, MSIX and Fedora package versions to 1.0.3.
+- Require TLS 1.2 or later in the synthetic localhost HTTPS test fixture for supported older Python runtimes.
+
+**Report migration:** receivers must accept nested `metadata`, integer epoch creation time and `tape.app`. The old root envelope, root `ltfs`, `tape.squiz`, host/library `source` and drive-dependent `vendor` output are no longer produced. Only agreed metadata and available cartridge-derived fields are emitted.
 
 ## 1.0.2 — 2026-12-14
 
 
 
+
+
+
+
 - Refresh the feature/extensibility README with the approved affordable-reader image and publish a product wiki covering setup, scanning, saved reports, integrations, privacy, troubleshooting and bug/enhancement requests. Add SECURITY.md and private vulnerability reporting instructions.
 
+
+
 - Configure weekly Dependabot updates for vcpkg and GitHub Actions, add structured bug/enhancement issue forms, and pin workflow actions to reviewed commits.
+
+
 
 - Keep vendor invitations/correspondence, local configuration, captured scans and generated reports out of commits through ignore rules, source-data checks and pre-commit/pre-push hooks.
 
 
 
+
+
+
+
 - Fix Fedora container checkout ownership checks before source-policy validation and RPM creation.
+
+
 
 - Publish updated desktop and CLI wiki guides, versioned Windows ZIP/MSIX/WinGet bundles, and RHEL/Rocky 9 and Fedora CLI RPMs. Tagged releases are published only after all build and test jobs succeed.
 
 
 
+
+
+
+
 - Save desktop and Windows/Linux CLI reports as `.squiz` documents (UTF-8 JSON). Add per-user Windows and MSIX associations, bounded read-only file loading, Unicode paths and forwarding to the existing desktop instance. Opening saved files never initiates reader scans, CM writes, callbacks or HTTP.
 
+
+
 - Retain the last attempted CMID across RF dropouts, removal/repositioning and failed reads. Automatic polling skips full reads, file writes, uploads and notifications for the same CMID; Check now explicitly retries.
+
+
+
+
 
 
 
@@ -34,7 +77,15 @@
 
 
 
+
+
+
+
 - Handle valid Squiz binary records returned in ASCII-labelled private MAM attributes, and allow the expected free-space decrease when first allocating the record. Preserve exact payload/CRC, read-only and unrelated-attribute checks; never retry uncertain writes.
+
+
+
+
 
 
 
@@ -42,7 +93,15 @@
 
 
 
+
+
+
+
 - Add explicit CM-only SCSI scanning with pre-insertion autoload verification, HOLD seating, actual threading checks, default-off explicit full-load fallback permission and temporary-setting restoration. Report observed header-load/threading state in logs; expose the mode in YAML and the setup helper.
+
+
+
+
 
 
 
@@ -50,7 +109,15 @@
 
 
 
+
+
+
+
 - Expand libsquiz with named MAM/LTFS fields: dates, host/media-pool metadata, capacity/activity, drive history, medium properties and named TapeAlerts. Decode ASCII/UTF-8/UCS-2BE, deduplicate matching coherency identifiers, retain conflicts and remove opaque hex payloads. Correct M8/LTO-8 density mapping and add localized grid resources and regression tests.
+
+
+
+
 
 
 
@@ -58,29 +125,59 @@
 
 
 
+
+
+
+
 - Add a version banner, preflight operation summary and expanded verbose device, inventory and delivery diagnostics. Await library autoload and tolerate bounded insertion delays; issue LOAD only when initialization is explicitly required.
+
+
 
 - Add native Fedora spec, binary/SRPM CI artifacts and policy-checked source previews. Unix wildcard matching uses libc fnmatch instead of the Windows-only bundled matcher.
 
 
 
+
+
+
+
 - Skip shared barcode entry for library setup; fill missing Squiz barcodes per cartridge from library/MAM labels during explicit updates, including existing Squiz records with empty barcodes. Preserve existing nonempty values.
 
+
+
 - Attempt read-only MAM access when TEST UNIT READY reports a medium error: cartridge memory can remain readable independently of magnetic-media readiness. Preserve other error and cancellation handling.
+
+
 
 - Allow an explicitly permitted startup return when the drive reports a medium error, so it cannot block traversal before per-tape error handling. Keep reservation, busy, hardware-fault, removal-protection and verified-return checks. Include autoload handling and expanded startup diagnostics.
 
 
 
+
+
+
+
 - Add CLI `-v` / `--verbose` to report LTFS and valid Squiz CM data presence on each read, before any optional update.
+
+
 
 - Install a Linux man page and add RHEL 9 / Rocky Linux 9 RPM generation and CI artifacts. Generate and validate a WinGet manifest bundle alongside the Windows portable ZIP and MSIX.
 
 
 
+
+
+
+
 - Add explicitly enabled Squiz CM application-data updates using a shared 128-byte SQIZ version-1 format in private attribute 0x1700. Default to no updates in the CLI and desktop. Persist desktop permission in the registry, prompt for a new barcode, preserve registration UUIDs, verify ownership/CRC and readback, and keep library writes inside the loaded-tape interval. Test SCSI and RFID failure paths with synthetic devices.
 
+
+
 - Document project-owned C++ source and public APIs with Doxygen file contracts and detailed CM update requirements.
+
+
+
+
 
 
 
@@ -88,7 +185,15 @@
 
 
 
+
+
+
+
 - Qualify a full physical IBM 3572-TL / ULT3580-HH5 library scan: seven LTO-5 data cartridges read and returned, seven distinct JSON reports, zero failures and six LTFS detections. Verify startup return to a free slot when the original slot is unknown; exclude cleaning cartridges and disable Squiz CM user-data writes for the test.
+
+
+
+
 
 
 
@@ -96,23 +201,47 @@
 
 
 
+
+
+
+
 - Add an explicit startup-unload question (default No). When permitted, return an already-loaded tape to its verified original slot or an available accessible storage slot. Acquire SCSI reservations before library movement, respect busy/reserved/removal-protected devices, verify completion and release owned reservations on shutdown/error.
+
+
+
+
 
 
 
 - Simplify the tape-drive CLI to interactive setup with no arguments and `-c PATH` to run YAML. Discover/select changers and one or more drives, save barcode filters, report paths and HTTP settings, and ask for the YAML destination last. Parse/emit configuration with yaml-cpp; keep passwords in environment variables.
 
+
+
 - Default CM user-data access to read-only. Moving/loading tapes and reading CM remain permitted read-only operations; optional `move_media: false` independently disables movement. CM updates require an explicit `read_only: false` configuration and verified Squiz-owned data.
+
+
 
 - Use a curses configuration wizard (PDCurses on Windows, ncurses on Linux) with arrow-key choices, Space-based multi-drive selection, editable fields and a final review before choosing the YAML save path. Automatically select a sole library/drive and display the chosen device; infer the sole bay for a single-library/single-drive setup. Ask explicitly for permission to write Squiz user data to CM, default No; retain permission in YAML, with ownership and readback checks for explicitly enabled updates.
 
 
 
+
+
+
+
 - Add a Windows/Linux SCSI command-line tool for stand-alone tape-drive MAM reads, local JSON and optional HTTPS delivery, plus planned/executed library scans that return cartridges to their original slots. Use CLI11, libcurl, nlohmann/json, spdlog, Boost UUID and Linux libsgutils2; share the decoder and HTTP implementation with the tray application.
+
+
 
 - Add synthetic SCSI/library workflow and real localhost HTTPS integration tests, Linux CLI CI artifacts, and CLI build/operation documentation. Full traversal was subsequently qualified on a physical IBM library; CI uses synthetic devices.
 
+
+
 - Block movement in the native transport by default, use an initial 8 KB MAM allocation for targets that return no attributes to header-only requests, and wait for asynchronous ejection/robot accessibility before returning cartridges. Log the original MAM failure before cleanup and report Windows tape-driver permission failures explicitly.
+
+
+
+
 
 
 
@@ -120,15 +249,31 @@
 
 
 
+
+
+
+
 - Open the modeless results window when a full cartridge read starts, including scans with HTTP or DLL processing.
+
+
 
 - Show scan stages and a progress meter beside Close in the tab host, with distinct operation colours and text labels. Reads and DLL calls are animated; HTTP upload percentages use transferred bytes, followed by a waiting-for-server stage.
 
+
+
 - Display saved details while delivery runs, retain and label the previous successful report during refresh, and distinguish scan failure from delivery failure.
+
+
 
 - Keep callback replies and delivery diagnostics in the status tooltip. Closing a window does not cancel processing or reopen that window when processing finishes.
 
+
+
 - Keep the empty tab host after its last tab is torn off. Progress/status stay in the host; torn windows show only their grid and Close button. A host opens when a full scan starts if none is open, including a refresh of a detached cartridge.
+
+
+
+
 
 
 
@@ -136,21 +281,40 @@
 
 
 
+
+
+
+
 Current feature set frozen for the first GitHub build:
+
+
+
+
 
 
 
 - Windows tray app, configurable polling, JSON reports and optional HTTP/callback delivery.
 
+
+
 - Common reader DLL framework with ACR122/Kmoon and VeriTape USB serial backends.
+
+
 
 - Tabbed CM property grids, LTFS indicators, tear-off windows and localized resources.
 
+
+
 - Windows Credential Manager for connection credentials.
+
+
 
 - GitHub Actions builds and tests Release x64 EXEs/DLLs, then uploads a portable ZIP and unsigned MSIX.
 
 
 
-Known limits: VeriTape CMR 7.04.0 is verified with LTO-4; full LTO-6 reads require the vendor's hardware upgrade. Newer VeriTape firmware remains unqualified. Earlier ACR122 driver/access failures are not claimed resolved. Hardware validation is separate from CI's synthetic reader tests.
 
+
+
+
+Known limits: VeriTape CMR 7.04.0 is verified with LTO-4; full LTO-6 reads require the vendor's hardware upgrade. Newer VeriTape firmware remains unqualified. Earlier ACR122 driver/access failures are not claimed resolved. Hardware validation is separate from CI's synthetic reader tests.
