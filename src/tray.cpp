@@ -275,7 +275,9 @@ void collect_work(HWND window) {
                         post_scan_event(id,sequence,squiz::ScanStage::callback,-1,delivered.message);
                         if (scan_callbacks->state()==squiz::CallbackState::active) dll=scan_callbacks->notify(report.json);
                     }
-                    const auto summary=squiz::scan_notification(report,dll.message)+L"\nJSON saved locally."+(cm_update_status.empty()?L"":L"\n"+cm_update_status);
+                    auto completion_message=delivered.server_message;
+                    if(!dll.message.empty()){if(!completion_message.empty())completion_message+='\n';completion_message+=dll.message;}
+                    const auto summary=squiz::scan_notification(report,completion_message)+L"\nJSON saved locally."+(cm_update_status.empty()?L"":L"\n"+cm_update_status);
                     if (dll.called && !dll.success) trace(L"DLL scan callback failed; saved JSON and HTTP result retained.");
                     std::wstring detail=delivered.message;
                     if (dll.called) {

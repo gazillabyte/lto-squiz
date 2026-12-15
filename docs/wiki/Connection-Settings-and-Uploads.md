@@ -17,7 +17,7 @@ Use an endpoint you control or trust. Updating credentials in this dialog change
 
 For each successful read event, LTO Squiz saves the JSON locally, then sends its UTF-8 content as an HTTPS `POST` with HTTP Basic authentication. It is a JSON body, not a multipart file upload. TLS certificate and hostname checks are enabled; redirects are not followed.
 
-The event ID is supplied as `Idempotency-Key`, and `X-File-Name` contains `<CMChipID>.squiz` when verified, or `scan-<event UUID>.squiz` for CLI reads without a verified CMID. Any HTTP `2xx` response indicates receipt. See the [endpoint specification](https://github.com/gazillabyte/lto-squiz/blob/main/endpoint-license.md) to implement a receiver.
+The event ID is supplied as `Idempotency-Key`, and `X-File-Name` contains `<CMChipID>.squiz` when verified, or `scan-<event UUID>.squiz` for CLI reads without a verified CMID. Acceptance requires HTTP `2xx` plus a valid JSON acknowledgement with `success: true`. See the [endpoint specification](https://github.com/gazillabyte/lto-squiz/blob/main/endpoint-license.md) to implement a receiver.
 
 ## Failures and resubmission
 
@@ -31,3 +31,11 @@ An active callback DLL can also process a successful scan. HTTP failure does not
 For the CLI, configure `http` in YAML and supply the password through its named environment variable; see [CLI client](CLI-Client). The request contract is shared with the desktop.
 
 Receivers for 1.0.3 must accept the nested `metadata` object, integer UTC epoch creation time and `tape.app` application layout. Removed host/library enrichment fields are absent. HTTP 422 may indicate a report-validation mismatch; inspect the receiver validation result while keeping the local report.
+
+## Endpoint acknowledgement
+
+Return JSON with a boolean `success`, optional `outcome` and `message` strings, and optional `notes` array of strings. For example, HTTP 200 with `{"success":true,"outcome":"updated","message":"Tape record updated.","notes":["Existing CM ID matched."]}`. Return an appropriate non-2xx status and `success: false` for rejection, with useful validation notes.
+
+The desktop includes the server feedback in scan details/logs and a shortened completion notification; the CLI prints it. HTTP 2xx alone is insufficient: an empty or malformed receipt, wrong field types or `success: false` is a delivery failure. HTTP errors always fail even when a body says success. A status-only 204 cannot carry the required receipt. Local reports are retained on failure.
+
+Response bodies are limited to 64 KiB. Outcome is at most 128 UTF-8 bytes; message and each note are at most 2048 bytes, with at most 32 notes. Text is displayed as plain text with control characters replaced. See the [full response contract](https://github.com/gazillabyte/lto-squiz/blob/main/endpoint-license.md).

@@ -8,6 +8,8 @@
 
 ## 1.0.3 - 2026-12-15
 
+- Define and consume structured HTTP acknowledgements with required boolean `success` and optional `outcome`, `message` and `notes`. Require HTTP 2xx plus a valid accepted receipt, bound response sizes, sanitize displayed text, and surface server feedback in desktop notifications/details and CLI output. Rewrite the endpoint contract around the current request body and response semantics.
+
 - Make Windows desktop, Windows CLI and Linux CLI call the exact same complete `CmDecoder::create_json(CmRead, ReportMetadata)` method in libsquiz, including verified-update refreshes. Remove alternate report-builder APIs and document this as a non-negotiable development rule. Never fabricate missing CMIDs or mount statistics.
 - Add `CmDecoder::parse_json()` for structural landmarks and section shapes, independent of key order and optional decoded values. Add shared-creator parity, parser, installed-SDK and raw mount-statistics regression coverage.
 - Put scanner/model, schema/software version, creator, generated event UUID and UTC epoch creation time in `metadata`. Record observed transport/read status and four-state CM-updated/leader-loaded values: true, false, unknown or inapplicable. Verified updates preserve the same scan event.

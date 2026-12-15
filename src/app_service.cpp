@@ -242,7 +242,7 @@ HttpResponse send_report_with_progress(const HttpRequest& request, const std::at
         request.report.json,request.report.event_id,request.report.filename,{}};
     struct ClearPassword { std::string& value; ~ClearPassword(){SecureZeroMemory(value.data(),value.size());} } clear{upload.password};
     const auto response=upload_json(upload,[&]{return cancelled && cancelled->load();},progress);
-    return {response.status,wide(response.error)};
+    return {response.status,wide(response.error),wide(upload_receipt_text(response)),response.accepted};
 }
 Delivery deliver_report(const Report& report, const Settings& settings, const std::filesystem::path& directory,
     const std::atomic_bool* cancelled, const HttpTransport& transport, const std::function<void()>& on_saved) {
@@ -256,9 +256,10 @@ Delivery deliver_report(const Report& report, const Settings& settings, const st
     validate_endpoint(settings.endpoint);
     if (settings.user_id.empty() || settings.password.empty()) return {false, false, L"Upload credentials are missing; local JSON retained."};
     const auto response = transport({settings, report}, cancelled);
-    if (!response.error.empty()) return {false, false, L"Upload failed: " + response.error + L". Local JSON retained."};
-    if (response.status < 200 || response.status >= 300)
-        return {false, false, L"Upload failed: HTTP " + std::to_wstring(response.status) + L". Local JSON retained."};
-    return {true, true, wide(report.filename) + L" uploaded successfully (HTTP " + std::to_wstring(response.status) + L")."};
+    const auto receipt=response.receipt.empty()?std::wstring{}:L"\n"+response.receipt;
+    if (!response.error.empty()) return {false,false,L"Upload failed: HTTP "+std::to_wstring(response.status)+L". "+response.error+L". Local JSON retained."+receipt,utf8(response.receipt)};
+    if (response.status<200 || response.status>=300 || !response.accepted)
+        return {false,false,L"Upload failed: HTTP "+std::to_wstring(response.status)+(response.accepted?L"":L"; endpoint did not accept the report")+L". Local JSON retained."+receipt,utf8(response.receipt)};
+    return {true,true,wide(report.filename)+L" uploaded successfully (HTTP "+std::to_wstring(response.status)+L")."+receipt,utf8(response.receipt)};
 }
 }

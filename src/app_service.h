@@ -46,12 +46,12 @@ struct Report {
 Report create_report(const Discovery& result, const std::vector<uint8_t>& raw_memory);
 std::wstring scan_notification(const Report& report,const std::string& callback_message = {});
 struct HttpRequest { Settings settings; Report report; };
-struct HttpResponse { long status{}; std::wstring error; };
+struct HttpResponse { long status{}; std::wstring error,receipt; bool accepted{true}; };
 using HttpTransport = std::function<HttpResponse(const HttpRequest&, const std::atomic_bool*)>;
 HttpResponse send_report(const HttpRequest& request, const std::atomic_bool* cancelled);
 using UploadProgress = std::function<void(uint64_t transferred,uint64_t total)>;
 HttpResponse send_report_with_progress(const HttpRequest&,const std::atomic_bool*,const UploadProgress&);
-struct Delivery { bool success{}; bool sent{}; std::wstring message; };
+struct Delivery { bool success{}; bool sent{}; std::wstring message; std::string server_message; };
 Delivery deliver_report(const Report& report, const Settings& settings, const std::filesystem::path& directory,
     const std::atomic_bool* cancelled = nullptr, const HttpTransport& transport = send_report,
     const std::function<void()>& on_saved = {});

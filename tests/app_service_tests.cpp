@@ -161,11 +161,13 @@ int main() {
         int calls = 0;
         bool local_saved = false;
         long status = 202;
+        bool accepted = true;
+        std::wstring receipt;
         const HttpTransport transport = [&](const HttpRequest& request, const std::atomic_bool*) {
             ++calls;
             require(local_saved,"Scan completion must precede HTTP delivery");
             require(request.report.json == report.json && request.settings.user_id == L"user" && request.settings.password == L"secret", "Upload request differs from saved JSON or credentials");
-            return HttpResponse{status,{}};
+            return HttpResponse{status,{},receipt,accepted};
         };
         Settings settings;
         auto delivery = deliver_report(report,settings,directory,nullptr,transport,[&] {
@@ -179,6 +181,13 @@ int main() {
         settings.endpoint=L"https://example.invalid/ingest"; settings.user_id=L"user"; settings.password=L"secret";
         delivery = deliver_report(report,settings,directory,nullptr,transport);
         require(delivery.success && delivery.sent && calls == 1, "2xx must indicate upload success");
+        receipt=L"updated\nReport updated.\nExisting tape matched.";
+        delivery=deliver_report(report,settings,directory,nullptr,transport);
+        require(delivery.success && delivery.server_message.find("Report updated.")!=std::string::npos && delivery.message.find(L"Existing tape matched.")!=std::wstring::npos,"Server receipt not passed to desktop details/notification");
+        accepted=false;
+        delivery=deliver_report(report,settings,directory,nullptr,transport);
+        require(!delivery.success && !delivery.sent && !delivery.server_message.empty(),"2xx logical rejection ignored or server text lost");
+        accepted=true;
         for (long failure : {302L,401L,500L}) {
             status = failure;
             delivery = deliver_report(report,settings,directory,nullptr,transport);

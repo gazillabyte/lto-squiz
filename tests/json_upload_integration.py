@@ -25,12 +25,31 @@ def main():
         def do_POST(self):
             body = self.rfile.read(int(self.headers["Content-Length"]))
             requests.append((self.path, dict(self.headers), body))
-            status = int(self.path.strip("/"))
+            parts = self.path.strip("/").split("/")
+            status = int(parts[0])
+            scenario = parts[1] if len(parts) > 1 else "normal"
+            receipt = {"success": 200 <= status < 300, "outcome": "accepted" if status < 300 else "rejected",
+                       "message": "Synthetic caf\u00e9 receipt", "notes": ["Synthetic note"]}
+            if scenario == "rejected": receipt["success"] = False
+            if scenario == "claimed": receipt["success"] = True
+            if scenario == "badflag": receipt["success"] = "yes"
+            if scenario == "badnotes": receipt["notes"] = [1]
+            if scenario == "unknown": receipt["extension"] = {"ignored": True}
+            if scenario == "control": receipt["message"] = "Safe\x1b[31m text\r\n"
+            payload = json.dumps(receipt).encode("utf-8")
+            if scenario == "malformed": payload = b"<html>not JSON</html>"
+            if scenario == "oversize": payload = b"x" * 65537
+            if scenario == "empty" or status == 204: payload = b""
             self.send_response(status)
             if status == 302:
                 self.send_header("Location", "/200")
-            self.send_header("Content-Length", "0")
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(payload)))
             self.end_headers()
+            try:
+                self.wfile.write(payload)
+            except OSError:
+                pass  # A bounded-response client may close before the test body ends.
 
     with tempfile.TemporaryDirectory(prefix="lto-squiz-https-") as folder:
         cert, key = (Path(sys.argv[2]), Path(sys.argv[3])) if supplied_cert else (Path(folder)/"cert.pem", Path(folder)/"key.pem")
@@ -65,12 +84,27 @@ def main():
                 assert path == f"/{status}"
                 assert headers["content-type"] == "application/json"
                 assert headers["accept"] == "application/json"
-                assert headers["idempotency-key"] == "00000000-0000-4000-8000-000000000001"
-                assert headers["x-file-name"] == "synthetic-report.squiz"
+                assert headers["x-file-name"] == "01020304.squiz"
                 assert headers["authorization"] == "Basic "+base64.b64encode(b"test-user:test-password").decode()
                 document = json.loads(body.decode("utf-8"))
-                assert document["label"] == "synthetic caf\u00e9"
+                assert document["metadata"]["scanner"] == "Synthetic caf\u00e9 reader"
+                assert headers["idempotency-key"] == document["metadata"]["eventid"]
+                assert document["tape"]["cm"]["chipid"] == "01020304"
+                assert "creator" not in document
                 assert b"test-password" not in body
+            accepted = run(200)
+            assert accepted["success"] and accepted["accepted"] and accepted["message"] == "Synthetic caf\u00e9 receipt"
+            assert accepted["notes"] == ["Synthetic note"]
+            assert run("200/unknown")["success"], "Unknown response fields should be tolerated"
+            assert not run("200/rejected")["success"], "Logical rejection was accepted"
+            assert not run(422)["success"], "HTTP rejection was accepted"
+            assert not run("422/claimed")["success"], "HTTP error overruled by a success body"
+            for scenario in ("badflag", "badnotes", "malformed", "empty", "oversize"):
+                response = run("200/"+scenario)
+                assert not response["success"] and response["error"], response
+            assert not run(204)["success"], "Missing JSON acknowledgement was accepted"
+            clean = run("200/control")
+            assert clean["success"] and "\x1b" not in clean["message"] and "\r" not in clean["message"]
             assert run(200, ca="-")["status"] == 0, "Untrusted certificate accepted"
             assert run(200, mode="cancel")["status"] == 0, "Cancellation ignored"
         finally:

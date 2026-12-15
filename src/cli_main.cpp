@@ -106,7 +106,11 @@ int live(const cli::Config& c,bool verbose){
         JsonUpload request{c.url,c.user,secret?secret:"",report.dump(2)+"\n",report.at("metadata").at("eventid").get<std::string>(),cli::report_filename(report),c.ca_bundle};
         struct Clear {std::string& value;~Clear(){std::fill(value.begin(),value.end(),0);}} clear{request.password};
         const auto result=upload_json(request,cancelled);
-        if(result.status<200 || result.status>=300)throw UploadError("JSON saved, HTTP upload failed (status "+std::to_string(result.status)+")");
+        if(!result.outcome.empty())spdlog::info("Server outcome: {}",result.outcome);
+        if(!result.message.empty())spdlog::info("Server: {}",result.message);
+        for(const auto& note:result.notes)spdlog::info("Server note: {}",note);
+        if(!result.successful())throw UploadError("JSON saved, HTTP upload failed (status "+std::to_string(result.status)+")"+
+            (result.error.empty()?(result.accepted?std::string{}:std::string(": endpoint did not accept the report")):": "+result.error));
         spdlog::info("HTTP delivery succeeded ({})",result.status);
     };
     std::unique_ptr<scsi::Device> robot;std::vector<scsi::Element> inventory;

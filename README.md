@@ -93,7 +93,7 @@ Reader modules run in a separate worker process with bounded operations. In a po
 
 Configure an HTTPS URL, user ID and password in Connection settings. Successful reads can POST the same JSON saved locally, using HTTP Basic authentication. All three connection values are stored in **Windows Credential Manager**. Leaving the URL blank keeps reports local.
 
-See the [endpoint and JSON specification](endpoint-license.md) for request headers, authentication, field definitions and synthetic examples.
+The receiver returns JSON with `success`, optional `outcome`, `message` and `notes`; acceptance requires HTTP 2xx and `success: true`. The desktop displays endpoint feedback and the CLI prints it. See the [endpoint and JSON specification](endpoint-license.md) for both request and response contracts, field definitions and synthetic examples.
 
 ### Build a callback DLL
 
