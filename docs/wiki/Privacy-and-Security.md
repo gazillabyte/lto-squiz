@@ -14,7 +14,7 @@ Configured uploads use HTTPS with certificate and hostname validation and HTTP B
 
 ## Downloads and DLLs
 
-Use the [official repository and releases](https://github.com/gazillabyte/lto-squiz/releases). Compare download checksums with `SHA256SUMS.txt`; checksums establish file consistency, not publisher identity or a code signature. The 1.0.2 MSIX is unsigned and needs appropriate signing before installation.
+Use the [official repository and releases](https://github.com/gazillabyte/lto-squiz/releases). Compare download checksums with `SHA256SUMS.txt`; checksums establish file consistency, not publisher identity or a code signature. The 1.0.3 MSIX is unsigned and needs appropriate signing before installation.
 
 Reader and callback DLLs execute native code with your Windows user's permissions. Use trusted modules. A separate worker provides fault containment, not a security sandbox.
 

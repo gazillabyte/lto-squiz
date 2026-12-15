@@ -30,7 +30,7 @@ int main() {
         require(stats[0].value=="0" && stats[1].value=="false" && stats[2].value=="9007199254740993","Values lost type or precision");
         require(stats[0].description.find("$[\"usage\"][0][\"stats\"][\"errors\"]")!=std::string::npos,"JSON path failed");
         require(nodes[3].value=="[]" && nodes[4].value=="null","Empty/null values hidden");
-        const auto numbers=squiz::json_grid_nodes(R"({"number":1202,"negative":-1234567,"fraction":1234.5,"huge":18446744073709551615,"datasetswritten":"9007199254740993","usagecount":"1202","manufacturedat":"20140416","serial":"1234567890","chipid":"12345678"})");
+        const auto numbers=squiz::json_grid_nodes(R"({"number":1202,"negative":-1234567,"fraction":1234.5,"huge":18446744073709551615,"datasetswritten":"9007199254740993","usagecount":"1202","manufacturedate":"20140416","serial":"1234567890","chipid":"12345678"})");
         require(squiz::json_grid_display_value(numbers[0])=="1,202" && numbers[0].value=="1202","Integer display/source changed");
         require(squiz::json_grid_display_value(numbers[1])=="-1,234,567" && squiz::json_grid_display_value(numbers[2])=="1,234.5","Signed/decimal display failed");
         require(squiz::json_grid_display_value(numbers[3])=="18,446,744,073,709,551,615" && squiz::json_grid_display_value(numbers[4])=="9,007,199,254,740,993","Large counter precision lost");
@@ -54,6 +54,10 @@ int main() {
         require(recorded[1].children[0].mount_number==15 && recorded[1].children[1].mount_number==12,"Recorded mount count was replaced by assumed consecutive position");
         require(squiz::json_grid_is_ltfs(squiz::json_grid_nodes(R"({"tape":{"ltogeneration":6},"ltfs":{"isltfs":true}})")),"Positive LTFS badge missing");
         for (const auto* json:{R"({"tape":{"ltogeneration":4},"ltfs":{"isltfs":true}})",R"({"tape":{"ltogeneration":6}})",R"({"tape":{"ltogeneration":6},"ltfs":{"isltfs":false}})",R"({"tape":{"ltogeneration":6},"ltfs":{"isltfs":"true"}})"}) require(!squiz::json_grid_is_ltfs(squiz::json_grid_nodes(json)),"Unverified LTFS badge shown");
+        require(squiz::json_grid_is_ltfs(squiz::json_grid_nodes(R"({"tape":{"ltogeneration":6,"app":{"ltfs":{"isltfs":true}}}})")),"Nested LTFS badge missing");
+        const auto dates=squiz::json_grid_nodes(R"({"scantimestamp":1797216609,"lastscantimestamp":1797216609,"dispatchtimestamp":0,"serial":1797216609})");
+        require(squiz::json_grid_display_value(dates[0]).find(":")!=std::string::npos && squiz::json_grid_display_value(dates[0])==squiz::json_grid_display_value(dates[1]),"Epoch timestamps not displayed consistently as local time");
+        require(dates[0].value=="1797216609" && squiz::json_grid_display_value(dates[2])=="0","Display conversion changed raw epoch or invented an unassigned date");
         bool rejected=false; try { squiz::json_grid_nodes("invalid"); } catch (...) { rejected=true; }
         require(rejected,"Malformed JSON accepted");
         std::cout << "JSON property tree checks passed.\n"; return 0;

@@ -44,37 +44,28 @@ int main() {
             {0x0400,text("TEST",8)}, {0x0401,text("SYNTH",32)},
             {0x0405,{0,{0x5A}}}, {0x0003,{0,{0,0,0,0,0,0,0,5}}},
             {0x0801,text("LTFS",32)}};
-        const squiz::CmCapture capture{"Synthetic reader","synthetic-event","2020-01-01T00:00:00Z",{},0};
-        const squiz::ReportBuilder builder;
-        const auto minimal = builder.from_mam_attributes(attributes,capture);
-        require(minimal["creator"]=="LTO Squiz" && minimal["schemaversion"]=="1.0","Envelope changed");
+        squiz::ReportMetadata metadata;metadata.scanner="Synthetic reader";metadata.schema_version="1.0";
+        const squiz::CmDecoder decoder;
+        const auto create=[&](const squiz::MamAttributes& data){
+            return decoder.parse_json(decoder.create_json(squiz::CmRead{std::map<uint8_t,squiz::MamAttributes>{{0,data}},{}},metadata));
+        };
+        const auto minimal=create(attributes);
+        require(minimal["metadata"]["scantimestamp"].is_number_integer(),"Creation timestamp must be epoch seconds");
+        require(minimal["metadata"]["creator"]=="LTO Squiz","Envelope changed");
         require(minimal["tape"]["manufacturer"]=="TEST" && minimal["tape"]["usagecount"]=="5","MAM fields lost");
-        require(minimal.contains("ltfs") && !minimal.contains("source") && !minimal.contains("barcode"),"Optional fields changed");
-        require(!minimal["tape"]["cm"].contains("chipid"),"SCSI report invented RF chip identity");
-        require(Json::parse(squiz::CmDecoder{}.create_mam_json(attributes,capture))==minimal,"Compatibility API diverged");
-        squiz::ReportSource source;
-        source.device="synthetic-device";
-        source.drive={"TEST","MODEL",{},"DRIVE-SYNTH"};
-        source.library=squiz::LibrarySource{"synthetic-changer",10,256,11,"SYNTH01"};
-        const auto report=builder.from_mam_response(response(attributes),capture,source);
-        require(report["source"]["returnelement"]==11 && report["source"]["drive"]["serial"]=="DRIVE-SYNTH","Provenance lost");
-        require(!report["source"]["drive"].contains("revision"),"Empty field emitted");
-        require(report["barcode"]["value"]=="SYNTH01","Changer label fallback lost");
+        require(!minimal.contains("source") && !minimal.contains("vendor") && !minimal.contains("barcode"),"External enrichment leaked");
+        require(!minimal["tape"]["cm"].contains("chipid"),"SCSI report invented RF identity");
         attributes[0x0806]=text("MAM",32);
-        require(builder.from_mam_attributes(attributes,capture,source)["barcode"]["value"]=="MAM","MAM label overwritten");
-        source.library->return_element=10;
-        require(!builder.from_mam_attributes(attributes,capture,source)["source"].contains("returnelement"),"Redundant return slot emitted");
+        require(create(attributes)["barcode"]["value"]=="MAM","CM barcode lost");
         attributes[0x0405].bytes={0x46};
-        require(!builder.from_mam_attributes(attributes,capture).contains("ltfs"),"LTFS emitted for LTO-4");
-        rejects([&]{builder.from_mam_attributes({},capture);});
-        auto invalid=capture;invalid.reader_name.clear();
-        rejects([&]{builder.from_mam_attributes(attributes,invalid);});
+        require(!create(attributes)["tape"].value("app",Json::object()).contains("ltfs"),"LTFS emitted for LTO-4");
+        rejects([&]{create({});});
         auto malformed=response(attributes);malformed.pop_back();
-        rejects([&]{builder.from_mam_response(malformed,capture);});
+        rejects([&]{decoder.parse_mam_attributes(malformed);});
         malformed=response(attributes);malformed.insert(malformed.end(),{4,5,0,0,1,0x46});
         const auto length=malformed.size()-4;
         for(size_t i=0;i<4;++i)malformed[i]=uint8_t(length>>(24-8*i));
-        rejects([&]{builder.from_mam_response(malformed,capture);});
+        rejects([&]{decoder.parse_mam_attributes(malformed);});
         std::cout << "libsquiz report API tests passed (synthetic data only).\n";
         return 0;
     } catch(const std::exception& error) { std::cerr<<error.what()<<'\n'; return 1; }

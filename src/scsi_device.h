@@ -50,7 +50,12 @@ using Pause=std::function<void()>;
 Inquiry inquiry(Device& device);
 void require_type(const Inquiry& info,uint8_t type);
 void wait_ready(Device& device,unsigned timeout,const Cancelled& cancelled={},const Pause& pause={},bool library_insertion=false);
-void load(Device& device,bool loading,unsigned timeout);
+/** @brief Load or unload; on unload 5/53/02, allow removal on this nexus and retry once.
+ * Requires movement-enabled transport. Never resets devices, clears reservations,
+ * forces another initiator to unlock, or retries an uncertain robot move.
+ */
+void load(Device& device,bool loading,unsigned timeout,
+    const std::function<void(const std::string&)>& log={});
 /** @brief Current validated device-status observation, not a history of header reads. */
 struct TapeStatus {bool valid{},transition{},present{},seated{},threaded{},mam_accessible{};};
 /** @brief Read LOG SENSE 11h parameter zero; malformed replies are rejected. */

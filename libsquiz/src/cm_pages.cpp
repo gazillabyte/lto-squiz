@@ -286,7 +286,7 @@ Json CmDecoder::decode_pages(const Bytes& b) const {
             if (auto manufacturer=ascii(b,a+4,8)) result["manufacturer"]=*manufacturer;
             auto& cm=result["CM"];
             put_text(cm,"cartridgeSerialNumber",b,a+12,10);
-            if (auto date=ascii(b,a+24,8); date && valid_date(*date)) cm["manufacturedAt"]=*date;
+            if (auto date=ascii(b,a+24,8); date && valid_date(*date)) cm["manufactureDate"]=*date;
             const auto type=static_cast<uint16_t>(be16(b,a+22)&0x3FFF);
             if (type && !(type&(type-1)))
                 for (unsigned n=0;n<10;++n) if (type==(1u<<n)) cm["ltoGeneration"]=n+1;

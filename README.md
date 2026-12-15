@@ -4,11 +4,11 @@
 
 LTO Squiz is an open-source toolkit for reading LTO cartridge memory. Use the Windows desktop client with an RFID reader, or the Windows/Linux CLI with stand-alone tape drives and libraries. Explore cartridge identity, usage and LTFS metadata, save `.squiz` reports and share the results with your own applications.
 
-Version **1.0.2** · Copyright (c) 2026 **GazillaByte** · [MIT license](LICENSE)
+Version **1.0.3** · Copyright (c) 2026 **GazillaByte** · [MIT license](LICENSE)
 
 [User guide / Wiki](https://github.com/gazillabyte/lto-squiz/wiki) · [Security policy](SECURITY.md)
 
-Version 1.0.2 brings the tape-drive/library CLI, shared `libsquiz` decoding, optional verified Squiz CM updates, `.squiz` report viewing and operation-coloured desktop progress.
+Version 1.0.3 gives every client one CM-to-JSON creator, groups application data under `tape.app`, adds structural report checks and local-time display, and improves library scanning and configuration. See the [complete release notes](CHANGELOG.md).
 
 ## Tape-drive and library CLI
 
@@ -22,7 +22,7 @@ lto-squiz
 lto-squiz -c lto-squiz.yaml
 ```
 
-The curses helper discovers libraries and tape drives and saves device selection, one or more drive mappings, barcode filtering, report paths and optional HTTP settings using yaml-cpp. Use arrow keys for choices, Space to select drives and Enter to continue. A sole library or drive is selected automatically and shown on a confirmation screen. Read-only is the default: cartridges can be loaded, moved, read and returned, while writing our user data to CM is disabled. A library scan cycles matching storage tapes through selected drives and returns each to its original slot. Optional `move_media: false` independently limits reads to already-loaded tapes. Explicit opt-in can record a Squiz barcode and scan UUID/timestamp in CM, with ownership checks and readback verification. Tape-data writes remain disabled. See the [CLI guide](cli.md). Standard drive access supplies logical MAM attributes; unavailable RFID chip IDs and raw usage-history pages are omitted.
+The curses helper discovers libraries and tape drives and saves device selection, one or more drive mappings, barcode filtering, report paths and optional HTTP settings using yaml-cpp. Use arrow keys for choices, Space to select drives and Enter to continue. A sole library or drive is selected automatically and shown on a confirmation screen. Read-only is the default: cartridges can be loaded, moved, read and returned, while writing our user data to CM is disabled. A library scan cycles matching storage tapes through selected drives and returns them to a verified storage slot. Optional `move_media: false` independently limits reads to already-loaded tapes. Explicit opt-in can record a Squiz barcode and scan UUID/timestamp in CM, with ownership checks and readback verification. Tape-data writes remain disabled. See the [CLI guide](cli.md). Standard drive access supplies logical MAM attributes; unavailable RFID chip IDs and raw usage-history pages are omitted.
 
 ![LTO Squiz showing cartridge tabs, LTFS badges, mount history and a scan notification](docs/images/lto-squiz.png)
 
@@ -36,6 +36,20 @@ The curses helper discovers libraries and tape drives and saves device selection
 - **Export useful data:** save a UTF-8 `<CMChipID>.squiz` report for each successfully read cartridge, with only the fields that have data.
 - **Connect your systems:** send the report to an HTTPS endpoint, process it through a callback DLL, or use the local JSON directly.
 - **Stay informed:** receive scan-completion notifications and open diagnostic logs directly from a failure notification.
+
+## One report format across clients
+
+The Windows desktop and Windows/Linux CLI call exactly the same `CmDecoder::create_json(CmRead, ReportMetadata)` method in `libsquiz`. Reader adapters acquire cartridge data; clients save, display or deliver the result without constructing their own JSON.
+
+- `metadata` records the scanner/model, schema/software versions, generated event UUID, UTC epoch creation time and observed read/update/leader states. Update and leader observations use true, false, unknown or inapplicable.
+- `tape.app.ltfs` and `tape.app.squiz` contain recognized application records. Standard host labels are decoded by name even without LTFS. Unknown application records retain attribute IDs, formats and exact payload bytes under `tape.app.unknown` for future support.
+- Only available cartridge fields are emitted. RFID raw images can contain mount-statistics pages unavailable through logical SCSI MAM. Missing CMIDs or statistics are never invented.
+- Host device paths, current drive identifiers, changer/slot information, external barcode fallbacks and drive-dependent vendor enrichment are excluded from reports. Operational device information remains in logs.
+- Desktop grids display epoch timestamps in the local timezone; saved JSON and HTTP payloads retain integer UTC epoch seconds. LTFS date text without a timezone stays unchanged.
+
+The common `parse_json()` checks structural landmarks without depending on field order or validating every optional value. For schema details and migration from the previous root `ltfs` / `tape.squiz` paths, see the [report guide](docs/wiki/Reports-and-JSON.md) and [endpoint specification](endpoint-license.md). Receivers must support the updated metadata and application layout.
+
+A verified CMID names a report `<CMID>.squiz`. Tape-drive reports without a verified CMID use `scan-<event UUID>.squiz`, retaining separate scans without relying on external library barcodes.
 
 ## Inexpensive reader hardware
 
@@ -54,7 +68,7 @@ Readers are discovered through DLLs in the `reader-dll` folder. The first matchi
 
 ## Get started
 
-1. Download the portable ZIP from the [v1.0.2 release](https://github.com/gazillabyte/lto-squiz/releases/tag/v1.0.2) and extract the complete archive.
+1. Download the portable ZIP from the [latest release](https://github.com/gazillabyte/lto-squiz/releases/latest) and extract the complete archive.
 2. Connect a supported reader and run `lto-squiz.exe`. Keep the worker EXE beside it and the reader DLLs in `reader-dll`.
 3. Place the cartridge's CM chip over the reader antenna. LTO Squiz runs in the Windows notification area and checks for a tape automatically.
 4. Use the tray menu to select the polling interval, run **Check now**, open Connection settings, or open the reports folder.

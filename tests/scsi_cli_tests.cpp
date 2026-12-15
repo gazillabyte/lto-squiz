@@ -43,7 +43,7 @@ struct State {
     std::map<uint16_t,bool> slots{{10,true},{20,true}};
     std::map<uint16_t,uint16_t> identities{{10,10},{20,20}};
     int loaded{-1},loaded_source{-1},moves{},loads{},unloads{},pending_return_polls{},reservations{},releases{},attribute_reads{};
-    int insertion_polls{};bool needs_load{};
+    int insertion_polls{},allow_calls{},unload_attempts{};bool needs_load{},allow_fails{},lock_persists{};
     uint8_t ready_sense{};
     bool accessible=true,fail_read{},fail_move{},occupied_return{},changed_barcode{},no_volume_tags{},delayed_unload{},
         source_valid=true,busy{},reservation_conflict{},removal_prevented{};
@@ -57,7 +57,12 @@ public:
         if(cdb[0]==0x00 && state.insertion_polls>0){--state.insertion_polls;return failure(2,0x3A);}
         if(cdb[0]==0x00 && state.needs_load)return failure(2,4,2);
         if(cdb[0]==0x00)return state.busy?Reply{{},{},0x08}:state.ready_sense?failure(state.ready_sense,0x11):Reply{};
-        if(cdb[0]==0x1B && cdb[4]==0 && state.removal_prevented)return failure(5,0x53);
+        if(cdb[0]==0x1E){
+            check(cdb==Bytes({0x1E,0,0,0,0,0}) && allocation==0,"Unexpected removal-control command");
+            ++state.allow_calls;if(state.allow_fails)return failure(5,0x20);
+            if(!state.lock_persists)state.removal_prevented=false;return {};
+        }
+        if(cdb[0]==0x1B && cdb[4]==0){++state.unload_attempts;if(state.removal_prevented)return failure(5,0x53,2);}
         if(cdb[0]==0x1B){check(cdb.size()==6 && cdb[1]==0 && cdb[2]==0 && cdb[3]==0 && cdb[4]<=1,"Unexpected load/unload command");if(cdb[4]){++state.loads;state.needs_load=false;state.accessible=false;}else{++state.unloads;state.accessible=!state.delayed_unload;if(state.delayed_unload)state.pending_return_polls=2;}return {};}
         if(cdb[0]==0x8C){
             ++state.attribute_reads;
@@ -119,43 +124,40 @@ public:
 Inquiry drive_info(){return {"TEST","TAPE DRIVE","0001","DRIVE01",1,{}};}
 LibraryOptions options(){LibraryOptions o;o.drive_element=100;o.execute=true;o.cm_only=false;o.allow_full_load=true;return o;}
 void test_reports(){
-    auto attributes=attrs();auto report=cli::make_report(attributes,drive_info(),"synthetic-drive");
+    auto attributes=attrs();auto report=cli::make_report(attributes,"Synthetic drive");
     check(std::filesystem::path(cli::report_filename(report)).extension()==".squiz","CLI report extension must be .squiz");
-    check(report["creator"]=="LTO Squiz" && report["tape"]["ltogeneration"]==6,"MAM report fields wrong");
+    ReportMetadata metadata;metadata.scanner="Synthetic drive";metadata.schema_version="1.0";
+    metadata.software_version=report["metadata"]["softwareversion"].get<std::string>();
+    metadata.transport=ScanTransport::Scsi;metadata.read_status=ReadStatus::Complete;metadata.cm_updated=TruthValue::False;
+    const auto common=CmDecoder{}.parse_json(CmDecoder{}.create_json(CmRead{std::map<uint8_t,MamAttributes>{{0,attributes}},report.dump()},metadata));
+    check(common==report,"CLI output diverged from the common CM-to-JSON method");
+    check(report["metadata"]["creator"]=="LTO Squiz" && report["tape"]["ltogeneration"]==6,"MAM report fields wrong");
     check(report["tape"]["usagecount"]=="5" && report["tape"]["manufacturer"]=="TEST","MAM counters/manufacturer wrong");
-    check(report["ltfs"]["isltfs"]==true && !report["tape"]["cm"].contains("chipid"),"LTFS or unavailable chip identity wrong");
+    check(report["tape"]["app"]["ltfs"]["isltfs"]==true && !report["tape"]["cm"].contains("chipid"),"LTFS or unavailable chip identity wrong");
     check(cli::cm_read_summary(report)=="CM read: LTFS: detected; Squiz CM data: not detected","Verbose LTFS summary wrong");
     auto with_squiz=attributes;ApplicationData squiz_data;squiz_data.barcode="SYNTH001";
     with_squiz[squiz_attribute_id]={0,encode_application_data(squiz_data)};
-    check(cli::cm_read_summary(cli::make_report(with_squiz,drive_info(),"synthetic-drive"))==
+    check(cli::cm_read_summary(cli::make_report(with_squiz,"Synthetic drive"))==
         "CM read: LTFS: detected; Squiz CM data: present","Verbose Squiz summary wrong");
     with_squiz[0x0405].bytes={0x46};
-    check(cli::cm_read_summary(cli::make_report(with_squiz,drive_info(),"synthetic-drive"))==
+    check(cli::cm_read_summary(cli::make_report(with_squiz,"Synthetic drive"))==
         "CM read: LTFS: not detected; Squiz CM data: present","Independent Squiz/LTFS detection wrong");
     with_squiz[squiz_attribute_id].bytes[0]^=1;
-    check(cli::cm_read_summary(cli::make_report(with_squiz,drive_info(),"synthetic-drive"))==
+    check(cli::cm_read_summary(cli::make_report(with_squiz,"Synthetic drive"))==
         "CM read: LTFS: not detected; Squiz CM data: not detected","Invalid Squiz data reported as present");
-    attributes[0x0405].bytes={0x46};auto old=CmDecoder().decode_mam_attributes(attributes);check(!old.contains("ltfs"),"LTO-4 must not expose LTFS");
-    attributes.erase(0x0401);auto missing=cli::make_report(attributes,drive_info(),"synthetic-drive");check(cli::report_filename(missing).rfind("scan-",0)==0,"Missing serial fallback wrong");
+    attributes[0x0405].bytes={0x46};auto old=CmDecoder().decode_mam_attributes(attributes);check(!old.value("tape",nlohmann::ordered_json::object()).value("app",nlohmann::ordered_json::object()).contains("ltfs"),"LTO-4 must not expose LTFS");
+    attributes.erase(0x0401);auto missing=cli::make_report(attributes,"Synthetic drive");check(cli::report_filename(missing).rfind("scan-",0)==0,"Missing serial fallback wrong");
     auto hostile=report;hostile["tape"]["serial"]="../../CON:bad\\name";
     const auto filename=cli::report_filename(hostile);check(filename.find_first_of("/\\:")==std::string::npos,"Unsafe filename");
-    auto newer=cli::make_report(attrs(),drive_info(),"another-drive");check(cli::report_filename(newer)==cli::report_filename(report),"Tape filenames must be stable across scans/drives");
-    Element label_one;label_one.address=10;label_one.barcode="SYNTH001";
-    Element label_two=label_one;label_two.address=11;label_two.barcode="SYNTH002";
-    auto labelled_one=cli::make_report(attrs(),drive_info(),"synthetic-drive",&label_one,"synthetic-changer",100);
-    auto labelled_two=cli::make_report(attrs(),drive_info(),"synthetic-drive",&label_two,"synthetic-changer",100);
-    check(labelled_one["source"]["barcode"]=="SYNTH001","Physical barcode provenance missing");
-    check(cli::report_filename(labelled_one)!=cli::report_filename(labelled_two),"Duplicate MAM serials must not overwrite different library cartridges");
-    label_one.address=12;
-    auto relocated=cli::make_report(attrs(),drive_info(),"another-drive",&label_one,"another-changer",101);
-    check(cli::report_filename(labelled_one)==cli::report_filename(relocated),"Physical barcode identity must survive slot/drive relocation");
-    const auto timed=cli::make_report(attrs(),drive_info(),"synthetic-drive",nullptr,{},-1,std::chrono::system_clock::time_point{});
-    check(timed["capturedat"]=="1970-01-01T00:00:00.000Z","Capture time was replaced by delivery time");
-    const auto dir=std::filesystem::temp_directory_path()/report["eventid"].get<std::string>();
-    try{auto first=cli::save_report(report,dir);auto second=cli::save_report(newer,dir);check(first==second,"Rescan filename changed");
-        auto label_first=cli::save_report(labelled_one,dir);auto label_second=cli::save_report(labelled_two,dir);
-        check(label_first!=label_second && std::filesystem::exists(label_first) && std::filesystem::exists(label_second),"Library reports were overwritten");
-        std::ifstream in(second);cli::Json saved;in>>saved;check(saved["eventid"]==newer["eventid"],"Atomic rescan did not replace the old report");
+    auto newer=cli::make_report(attrs(),"Another scanner");
+    check(!report.contains("source") && !report.contains("vendor"),"CLI host enrichment was not removed");
+    check(cli::report_filename(newer)!=cli::report_filename(report),"Reports without CMID must not overwrite one another");
+    const auto dir=std::filesystem::temp_directory_path()/report["metadata"]["eventid"].get<std::string>();
+    try {
+        auto first=cli::save_report(report,dir);auto second=cli::save_report(newer,dir);
+        check(first!=second && std::filesystem::exists(first) && std::filesystem::exists(second),"Separate scans lost");
+        std::ifstream in(second);cli::Json saved;in>>saved;
+        check(saved==newer,"Saving changed cartridge report");
     }catch(...){std::filesystem::remove_all(dir);throw;}std::filesystem::remove_all(dir);
     const auto parsed=CmDecoder().parse_mam_attributes(mam());check(parsed.size()==attrs().size(),"MAM descriptor parsing wrong");
     auto truncated=mam();truncated.pop_back();rejects([&]{CmDecoder().parse_mam_attributes(truncated);},"Truncated MAM accepted");
@@ -260,7 +262,7 @@ void test_startup_return(){
     auto state=occupied();Tape tape(state);Changer changer(state);auto o=options();
     rejects([&]{return_startup_tape(changer,tape,drive_info(),o,[](const auto&){});},"Startup unload occurred without permission");
     check(!state.unloads && !state.moves,"Permission refusal changed media state");
-    o.allow_startup_unload=true;state.delayed_unload=true;
+    o.allow_startup_unload=true;o.cm_only=true;o.allow_full_load=false;state.delayed_unload=true;
     {
         Reservation robot_lock(changer,[](const auto&){}),drive_lock(tape,[](const auto&){});
         check(return_startup_tape(changer,tape,drive_info(),o,[](const auto&){}),"Occupied drive was not prepared");
@@ -277,10 +279,22 @@ void test_startup_return(){
     auto hardware=occupied();hardware.ready_sense=4;Tape hardware_tape(hardware);Changer hardware_changer(hardware);
     rejects([&]{return_startup_tape(hardware_changer,hardware_tape,drive_info(),o,[](const auto&){});},"Hardware fault was ignored");
     check(!hardware.unloads && !hardware.moves,"Hardware fault triggered movement");
-    auto protected_medium=occupied();protected_medium.ready_sense=3;protected_medium.removal_prevented=true;
+    auto protected_medium=occupied();protected_medium.ready_sense=3;protected_medium.removal_prevented=true;protected_medium.allow_fails=true;
     Tape protected_tape(protected_medium);Changer protected_changer(protected_medium);
     rejects([&]{return_startup_tape(protected_changer,protected_tape,drive_info(),o,[](const auto&){});},"Medium fault bypassed removal protection");
     check(!protected_medium.moves && !protected_medium.unloads,"Protected medium was moved");
+    auto recoverable=occupied();recoverable.removal_prevented=true;
+    Tape recoverable_tape(recoverable);Changer recoverable_changer(recoverable);bool unlock_logged=false;
+    check(return_startup_tape(recoverable_changer,recoverable_tape,drive_info(),o,[&](const auto& line){if(line.find("allowing removal")!=std::string::npos)unlock_logged=true;}),"Host removal lock was not recovered");
+    check(unlock_logged && recoverable.allow_calls==1 && recoverable.unload_attempts==2 && recoverable.unloads==1 && recoverable.moves==1,"Host unlock did not use one bounded retry and verified return");
+    auto foreign=occupied();foreign.removal_prevented=true;foreign.lock_persists=true;
+    Tape foreign_tape(foreign);Changer foreign_changer(foreign);
+    rejects([&]{return_startup_tape(foreign_changer,foreign_tape,drive_info(),o,[](const auto&){});},"Persistent removal lock was bypassed");
+    check(foreign.allow_calls==1 && foreign.unload_attempts==2 && !foreign.unloads && !foreign.moves,"Persistent lock caused repeated retries or movement");
+    auto normal=occupied();Tape normal_tape(normal);load(normal_tape,false,1);
+    check(normal.unload_attempts==1 && !normal.allow_calls,"Normal unload unnecessarily changed removal control");
+    State loading;loading.removal_prevented=true;Tape loading_tape(loading);load(loading_tape,true,1);
+    check(loading.loads==1 && !loading.allow_calls,"Loading cleared a removal lock");
     auto ejected=occupied();ejected.accessible=true;Tape ejected_tape(ejected);Changer ejected_changer(ejected);
     check(return_startup_tape(ejected_changer,ejected_tape,drive_info(),o,[](const auto&){}),"Already-ejected tape was not returned");
     check(!ejected.unloads && ejected.moves==1,"Already-ejected cartridge was unnecessarily unloaded again");
@@ -295,7 +309,7 @@ void test_startup_return(){
         auto failed=occupied();
         if(failure_case==0)failed.slots[10]=true;
         if(failure_case==1)failed.busy=true;
-        if(failure_case==2)failed.removal_prevented=true;
+        if(failure_case==2){failed.removal_prevented=true;failed.lock_persists=true;}
         Tape failed_tape(failed);Changer failed_changer(failed);
         rejects([&]{return_startup_tape(failed_changer,failed_tape,drive_info(),o,[](const auto&){},[&]{return failure_case==3;});},"Unsafe startup unload accepted");
         check(failed.loaded==10 && !failed.moves && !failed.unloads,"Blocked startup return moved or unloaded media");

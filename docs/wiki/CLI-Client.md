@@ -85,9 +85,9 @@ Library configurations add a changer path and `element` / `confirmed_mapping` fo
 
 ## Reports and HTTP
 
-Reports are `.squiz` files containing UTF-8 JSON. Library filenames use the physical barcode when available; otherwise the serial/stable identity or event ID supplies the name. Repeat scans atomically replace the same report. Use different output directories to retain snapshots.
+Reports are `.squiz` files containing UTF-8 JSON. A verified CMID names `<CMID>.squiz`; otherwise each report uses `scan-<event UUID>.squiz`, preserving separate scans without using a library barcode as report identity.
 
-An empty `http.url` sends nothing. For HTTPS, set the endpoint, user, password environment-variable name and optional CA bundle. Provision the secret in your environment/service manager, never in YAML or command-line arguments. Reports save before HTTP POST; TLS checks are enabled, redirects and automatic retries are disabled. The `source` section identifies transport, drive and available changer/element/barcode information.
+An empty `http.url` sends nothing. For HTTPS, set the endpoint, user, password environment-variable name and optional CA bundle. Provision the secret in your environment/service manager, never in YAML or command-line arguments. Reports save before HTTP POST; TLS checks are enabled, redirects and automatic retries are disabled. Reports contain agreed `metadata` and cartridge-derived fields only. Host paths, current drive serial/revision, changer/slot fields, external barcode fallbacks and drive-dependent vendor enrichment have been removed. Operational hardware information remains in logs.
 
 ## Use before or after tar
 
@@ -104,3 +104,13 @@ exit "$tar_status"
 Use the generic SCSI device for metadata and the non-rewinding tape node for tar. Squiz does not read backup files or LTFS indexes to construct its MAM report.
 
 For full settings and build details see the [CLI reference](https://github.com/gazillabyte/lto-squiz/blob/main/cli.md), or `man lto-squiz` on Linux. See [Troubleshooting](Troubleshooting) and [Reports and JSON](Reports-and-JSON).
+
+## Changes in 1.0.3
+
+Desktop and CLI call exactly the same `CmDecoder::create_json(CmRead, ReportMetadata)` method. `metadata` records scanner/model, schema/software version, an internally generated event UUID and UTC epoch creation time, transport and observed read/update/leader states. `cmupdated` and `leaderloaded` use true, false, unknown or inapplicable. Missing RFID-only CMIDs and raw mount statistics are not fabricated from logical MAM attributes.
+
+Application data uses `tape.app.ltfs`, `tape.app.squiz` and `tape.app.unknown`. Standard non-LTFS labels are decoded by name. Unknown application attributes retain their exact payload as hex for future decoder support. The shared parser checks basic report structure, independently of key order.
+
+The helper displays each setting's YAML key and reviews all values before saving, including `allow_full_load`. CM updating (`read_only: false`), full loading and startup unloading are separate permissions. CM writes default off. When an unload fails specifically because of the current host's removal lock, Squiz allows removal and retries unload once; persistent locks, reservation conflicts or uncertain cartridge positions stop movement. CM write verification failures identify differing attributes without retrying or rolling back an uncertain write.
+
+If an HTTPS receiver returns 422, check that its report validator supports the metadata/application layout in the [endpoint specification](https://github.com/gazillabyte/lto-squiz/blob/main/endpoint-license.md). A local `.squiz` report is retained even when delivery fails. `password_env` is the name of a variable containing the password, never the password itself.

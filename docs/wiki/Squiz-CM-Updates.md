@@ -24,3 +24,5 @@ Existing foreign data, unsupported versions, invalid checksums and read-only att
 This does not write magnetic backup payloads or replace LTFS application fields. It does leave a persistent Squiz marker on the cartridge; do not enable it on other people's tapes without permission. Registration owner/reseller/order UUID assignment is not an end-user setup feature in this release.
 
 See the [record format and verification rules](https://github.com/gazillabyte/lto-squiz/blob/main/cm-application-data.md).
+
+Reports expose validated CM data under `tape.app.squiz`. After a successful readback, the common creator records `metadata.cmupdated: true` while preserving the same event UUID and creation time. An uncertain write is not reported as verified or silently retried.

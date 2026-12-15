@@ -12,6 +12,8 @@
 #include <boost/uuid/uuid_io.hpp>
 #include <algorithm>
 #include <limits>
+#include <iomanip>
+#include <sstream>
 #include <stdexcept>
 namespace squiz {
 namespace {
@@ -137,7 +139,24 @@ MamAttributes update_mam_application(const MamAttributes& expected,const Applica
             before->second.bytes.size()==8 && after->second.bytes.size()==8 && before->second.read_only==after->second.read_only &&
             get(after->second.bytes,0,8)<=get(before->second.bytes,0,8))wanted[0x0004]=after->second;
     }
-    if(!same(wanted,verified))throw std::runtime_error("CM write readback mismatch; outcome requires inspection, no retry or rollback attempted");
+    if(!same(wanted,verified)){
+        std::ostringstream differences;size_t count=0;
+        const auto describe=[&](uint16_t id,const std::string& reason){
+            if(count++<8)differences<<"; attribute 0x"<<std::hex<<std::uppercase<<std::setw(4)<<std::setfill('0')<<id<<std::dec<<": "<<reason;
+        };
+        for(const auto& [id,before]:wanted){
+            const auto after=verified.find(id);
+            if(after==verified.end()){describe(id,"missing from readback");continue;}
+            const auto& value=after->second;
+            if(before.format!=value.format || before.read_only!=value.read_only)describe(id,"descriptor changed");
+            else if(before.bytes.size()!=value.bytes.size())describe(id,"length "+std::to_string(before.bytes.size())+" -> "+std::to_string(value.bytes.size()));
+            else if(before.bytes!=value.bytes){const auto mismatch=std::mismatch(before.bytes.begin(),before.bytes.end(),value.bytes.begin());
+                describe(id,"content differs at byte "+std::to_string(mismatch.first-before.bytes.begin()));}
+        }
+        for(const auto& [id,value]:verified)if(!wanted.count(id))describe(id,"unexpected attribute in readback");
+        if(count>8)differences<<"; additional differences omitted";
+        throw std::runtime_error("CM write readback mismatch"+differences.str()+"; write may have completed, inspect cartridge; no retry or rollback attempted");
+    }
     return verified;
 }
 }

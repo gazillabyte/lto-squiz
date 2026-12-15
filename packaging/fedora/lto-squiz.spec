@@ -1,6 +1,6 @@
 # Copyright (c) 2026 GazillaByte. SPDX-License-Identifier: MIT
 Name:           lto-squiz
-Version:        1.0.2
+Version:        1.0.3
 Release:        1%{?dist}
 Summary:        Read cartridge memory through LTO tape drives and libraries
 
@@ -61,6 +61,9 @@ sed -i 's/\r$//' README.md cli.md cm-application-data.md
 %{_mandir}/man1/lto-squiz.1*
 
 %changelog
+* Tue Dec 15 2026 GazillaByte <gerard.nicol@gazillabyte.com> - 1.0.3-1
+- Unify cartridge JSON creation, add structural validation and improve library recovery.
+
 * Mon Dec 14 2026 GazillaByte <gerard.nicol@gazillabyte.com> - 1.0.2-1
 - Release desktop and CLI guides, shared decoding and Squiz reports
 

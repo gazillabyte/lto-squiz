@@ -33,8 +33,8 @@ BEGIN
 END
 
 1 VERSIONINFO
-FILEVERSION 1,0,2,0
-PRODUCTVERSION 1,0,2,0
+FILEVERSION 1,0,3,0
+PRODUCTVERSION 1,0,3,0
 FILETYPE VFT_APP
 BEGIN
  BLOCK "StringFileInfo"
@@ -43,10 +43,10 @@ BEGIN
   BEGIN
    VALUE "CompanyName", "GazillaByte\0"
    VALUE "FileDescription", "LTO Squiz RFID reader discovery\0"
-   VALUE "FileVersion", "1.0.2\0"
+   VALUE "FileVersion", "1.0.3\0"
    VALUE "LegalCopyright", "Copyright (c) 2026 GazillaByte\0"
    VALUE "ProductName", "LTO Squiz\0"
-   VALUE "ProductVersion", "1.0.2\0"
+   VALUE "ProductVersion", "1.0.3\0"
   END
  END
  BLOCK "VarFileInfo"
@@ -112,8 +112,8 @@ BEGIN
  3003 "Version of the JSON report format."
  3004 "Event ID"
  3005 "Unique identifier for this scan event."
- 3006 "Captured At"
- 3007 "Time the scan was captured, in UTC."
+ 3006 "Scan Timestamp"
+ 3007 "Report creation time, shown in local date/time. Saved reports retain UTC Unix epoch seconds."
  3008 "Reader"
  3009 "Reader used to capture the cartridge memory."
  3010 "Tape"
@@ -124,7 +124,7 @@ BEGIN
  3015 "Serial number recorded by the tape manufacturer."
  3016 "LTO Generation"
  3017 "Generation of the LTO cartridge."
- 3018 "Manufactured At"
+ 3018 "Manufacture Date"
  3019 "Tape manufacturing date in YYYYMMDD format."
  3020 "Usage Count"
  3021 "Thread count recorded in cartridge status."
@@ -327,18 +327,18 @@ BEGIN
  3460 "Purchase Order UUID"
  3461 "Purchase order registration identifier, if assigned."
  3462 "Dispatch Timestamp"
- 3463 "Dispatch time in UTC Unix epoch seconds, if assigned."
+ 3463 "Dispatch time shown in local date/time, if assigned. Saved reports retain UTC epoch seconds."
  3464 "Last Scan UUID"
  3465 "Identifier of the most recent Squiz scan recorded on the CM."
  3466 "Last Scan Timestamp"
- 3467 "Last Squiz scan time in UTC Unix epoch seconds."
+ 3467 "Last Squiz scan time shown in local date/time. Saved reports retain UTC epoch seconds."
 END
 
 STRINGTABLE
 BEGIN
  4000 "Application"
  4001 "Application-supplied MAM metadata. LTFS application fields are shown once in the LTFS section."
- 4002 "MAM Written At"
+ 4002 "MAM Written Date/Time"
  4003 "Application-supplied date/time of the last MAM write, to minute precision. No timezone was recorded; this is not a verified backup timestamp."
  4004 "Owning Host"
  4005 "Host name recorded by the application in MAM attribute 0x0807."
@@ -414,4 +414,22 @@ BEGIN
  4075 "The optimization version reported by the IBM drive for this cartridge."
  4076 "Total Tape Motion (Metres)"
  4077 "Total medium motion reported by the IBM drive, in metres."
+ 4078 "Applications"
+ 4079 "Application data stored in cartridge memory, grouped by recognized format."
+ 4080 "Unknown Applications"
+ 4081 "Unrecognized application attributes retained for future decoder support."
+ 4082 "Raw Hex"
+ 4083 "Exact application payload bytes in hexadecimal, including padding and binary values."
+ 4084 "Metadata"
+ 4085 "Report creator, scanner, creation time and observed acquisition outcomes."
+ 4086 "Scanner"
+ 4087 "Reader or tape-drive model that acquired this cartridge memory."
+ 4088 "Software Version"
+ 4089 "Version of LTO Squiz that created this report."
+ 4090 "Read Status"
+ 4091 "Observed CM acquisition result, independent of optional CM updating."
+ 4092 "CM Updated"
+ 4093 "True only after a verified Squiz CM update; false, unknown or inapplicable otherwise."
+ 4094 "Leader Loaded"
+ 4095 "Observed tape threading state. Inapplicable for RFID; unknown if the drive cannot report it."
 END

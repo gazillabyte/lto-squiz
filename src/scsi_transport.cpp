@@ -32,6 +32,9 @@ void validate(const Bytes& cdb,size_t count,unsigned timeout,bool movement,bool 
     switch(cdb[0]){
     case 0x00:case 0x12:case 0x8C:case 0xB8:case 0x5A:case 0x4D:break;
     case 0x16:case 0x17:if(movement || updates)break;throw std::runtime_error("SCSI reservation was not enabled");
+    case 0x1E:
+        if(movement && count==0 && cdb==Bytes({0x1E,0,0,0,0,0}))break;
+        throw std::runtime_error("Only ALLOW MEDIUM REMOVAL is permitted with movement access");
     case 0x1B:case 0xA5:if(movement)break;[[fallthrough]];
     default:throw std::runtime_error("SCSI command is outside the read/positioning allowlist");
     }

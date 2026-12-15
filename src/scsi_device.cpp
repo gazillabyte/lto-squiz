@@ -130,9 +130,21 @@ void wait_ready(Device& device,unsigned timeout,const Cancelled& cancelled,const
         if(pause)pause();else std::this_thread::sleep_for(std::chrono::seconds(1));
     }
 }
-void load(Device& device,bool loading,unsigned timeout){
-    // LOAD/UNLOAD only: no rewind, write, erase, format or MAM update commands.
-    request(device,{0x1B,0,0,0,uint8_t(loading?1:0),0},0,timeout);
+void load(Device& device,bool loading,unsigned timeout,const std::function<void(const std::string&)>& log){
+    const Bytes command{0x1B,0,0,0,uint8_t(loading?1:0),0};
+    try{request(device,command,0,timeout);return;}
+    catch(const Error& e){if(loading || e.sense.key!=5 || e.sense.asc!=0x53 || e.sense.ascq!=2)throw;}
+    if(log)log("Unload blocked: medium removal prevented (5/53/02); allowing removal on this host connection, then retrying unload once");
+    // PREVENT=0 affects this I_T nexus only. Other initiators' locks remain effective.
+    try{request(device,{0x1E,0,0,0,0,0},0,30,false);}
+    catch(const Error& e){throw Error(std::string("Cannot allow medium removal; no return move issued: ")+e.what(),e.sense);}
+    try{request(device,command,0,timeout,false);}
+    catch(const Error& e){
+        if(e.sense.key==5 && e.sense.asc==0x53 && e.sense.ascq==2)
+            throw Error("Medium removal remains prevented after host unlock; another initiator may hold a lock. No return move issued",e.sense);
+        throw;
+    }
+    if(log)log("Unload accepted after allowing medium removal; waiting for robot accessibility");
 }
 Bytes read_attributes(Device& device,uint8_t partition){
     // Some targets return an empty list for a header-only allocation. Start with
@@ -387,7 +399,7 @@ bool return_startup_tape(Device& changer,Device& drive,const Inquiry& identity,
     destination=return_slot(items,destination);
     log("Returning startup tape to storage element "+std::to_string(destination)+
         (destination==loaded.source_element?" (original slot)":" (available slot)"));
-    if(!current.accessible)load(drive,false,options.timeout);
+    if(!current.accessible)load(drive,false,options.timeout,log);
     const auto wait=[&](const auto& ready,const char* error){
         const auto until=std::chrono::steady_clock::now()+std::chrono::seconds(options.timeout);
         for(;;){auto state=inventory(changer);if(ready(state))return state;
@@ -483,21 +495,23 @@ LibraryResult scan_library(Device& changer,Device& drive,const LibraryPlan& plan
         items=wait_inventory([&](const auto& state){return !element(state,slot.address,2).full && element(state,plan.drive,4).full;},
             "Load completion is uncertain; inspect library before further movement");
         check_barcode(slot,element(items,plan.drive,4));
+        const char* stage="CM/MAM read";
         Bytes attributes;std::exception_ptr failure;std::chrono::system_clock::time_point captured_at;
         try{attributes=cm_only?read_attributes_with_policy(drive,options.timeout,options.allow_full_load,log,cancelled):
                 read_attributes_for_scan(drive,options.timeout,log,cancelled,true);
             if(cm_only && options.allow_full_load){const auto s=tape_status(drive);if(s.valid && s.threaded)cm_only=false;}
             captured_at=std::chrono::system_clock::now();
-            if(process_loaded)process_loaded(slot,attributes,captured_at);
+            if(process_loaded){stage="Loaded-tape processing (partition reads / optional Squiz CM update)";process_loaded(slot,attributes,captured_at);}
+            stage="CM-only state verification";
             if(cm_only){const auto s=tape_status(drive);
                 if(!s.valid || s.transition || s.threaded || !s.seated || !s.present || !s.mam_accessible)
                     throw std::runtime_error("CM-only state was lost during partition collection or processing");}}
         catch(...){failure=std::current_exception();
-            try{std::rethrow_exception(failure);}catch(const std::exception& e){log(std::string("CM/MAM read failed before return: ")+e.what());}}
+            try{std::rethrow_exception(failure);}catch(const std::exception& e){log(std::string(stage)+" failed before return: "+e.what());}}
         // Even cancellation/read failure returns our cartridge to its origin.
         // Do not consult cancellation while restoring an owned, verified move.
         log("Returning cartridge to storage element "+std::to_string(slot.address));
-        load(drive,false,options.timeout);
+        load(drive,false,options.timeout,log);
         uint16_t destination=slot.address;
         items=wait_inventory([&](const auto& state){
             destination=return_slot(state,destination);

@@ -10,6 +10,9 @@
 #include <squiz/report.hpp>
 #include <squiz/application_data.hpp>
 #include "mam_fields.hpp"
+#include <boost/uuid/uuid_generators.hpp>
+#include <boost/uuid/uuid_io.hpp>
+#include <chrono>
 #include <algorithm>
 #include <array>
 #include <iomanip>
@@ -159,6 +162,47 @@ Json CmDecoder::decode_ltfs(const MamAttributes& a, int generation) const {
     for(const auto& [key,value]:host.items())named[key]=value;
     return named;
 }
+namespace {
+/** @brief Group recognized application formats and retain unknown host descriptors losslessly.
+ * Raw hex preserves every payload byte, including NULs and invalid text. Standard
+ * drive/media attributes are excluded; only host application descriptors are collected.
+ */
+void group_applications(Json& document,const MamAttributes& attributes) {
+    Json app=Json::object();
+    if(document.contains("ltfs")){app["ltfs"]=std::move(document["ltfs"]);document.erase("ltfs");}
+    if(document.contains("tape") && document["tape"].contains("squiz")){
+        app["squiz"]=std::move(document["tape"]["squiz"]);document["tape"].erase("squiz");
+    }
+    // Standard host labels have meaning even without an LTFS signature.
+    const auto standard=detail::application_fields(attributes);
+    if(!app.contains("ltfs"))for(const auto& [key,value]:standard.items())app[key]=value;
+    Json unknown=Json::array();
+    for(const auto& [id,attribute]:attributes) {
+        if(id<0x0800 || (id>=0x1000 && id<0x1400) || attribute.bytes.empty())continue;
+        // Recognized formats are emitted once as named fields, not duplicated raw.
+        if(id==0x1700 && app.contains("squiz"))continue;
+        const std::map<uint16_t,const char*> named={{0x0800,"applicationvendor"},{0x0801,"applicationname"},
+            {0x0802,"applicationversion"},{0x0803,"usermediumtextlabel"},{0x0804,"mamwrittendatetime"},
+            {0x0807,"owninghost"},{0x0808,"mediapoolname"},{0x080B,"applicationformatversion"}};
+        const auto name=named.find(id);
+        if(!app.contains("ltfs") && name!=named.end() && standard.contains(name->second))continue;
+        // Barcode is already represented by the common barcode field.
+        if(id==0x0806 && document.contains("barcode"))continue;
+        if(id==0x0805 && standard.contains("usermediumtextlabel"))continue;
+        if(app.contains("ltfs") && ((id>=0x0800 && id<=0x0808) || id==0x080B || id==0x080C || id==0x0820 || id==0x0821 || id==0x1623))continue;
+        std::ostringstream identity,payload;
+        identity<<"0x"<<std::hex<<std::setw(4)<<std::setfill('0')<<id;
+        payload<<std::hex<<std::setfill('0');
+        for(const auto byte:attribute.bytes)payload<<std::setw(2)<<unsigned(byte);
+        unknown.push_back({{"attributeid",identity.str()},{"format",attribute.format},
+            {"readonly",attribute.read_only},{"bytecount",attribute.bytes.size()},{"rawhex",payload.str()}});
+    }
+    if(!unknown.empty())app["unknown"]=std::move(unknown);
+    // Generic named host fields live directly under app, rather than a second section.
+    document.erase("application");
+    if(!app.empty())document["tape"]["app"]=std::move(app);
+}
+}
 Json CmDecoder::decode(const Bytes& memory, const MamAttributes& supplied_attributes) const {
     if (memory.size() < 32) throw std::runtime_error("Raw CM header is incomplete");
     if ((memory[0]^memory[1]^memory[2]^memory[3]) != memory[4]) throw std::runtime_error("Raw CM serial check byte is invalid");
@@ -170,7 +214,7 @@ Json CmDecoder::decode(const Bytes& memory, const MamAttributes& supplied_attrib
     for (const auto& [id,attribute]:supplied_attributes) attributes[id]=attribute;
     Json result = {{"CM",{{"chipId",hex(Bytes(memory.begin(),memory.begin()+4))},{"type",be16(memory,6)},
         {"byteCount",memory.size()},{"nominalCapacityBytes",nominal},
-        {"ltoGeneration",nullptr},{"cartridgeSerialNumber",nullptr},{"manufacturedAt",nullptr}}},
+        {"ltoGeneration",nullptr},{"cartridgeSerialNumber",nullptr},{"manufactureDate",nullptr}}},
         {"barcode",{{"value",text(attributes,0x0806,32)},{"source",nullptr}}},
         {"manufacturer",nullptr}};
     if (result["barcode"]["value"].is_string()) result["barcode"]["source"] = "MAM 0x0806";
@@ -195,7 +239,7 @@ Json CmDecoder::decode(const Bytes& memory, const MamAttributes& supplied_attrib
         tape["serial"]=std::move(cm["cartridgeserialnumber"]);
         cm.erase("cartridgeserialnumber");
     }
-    for (const auto* key : {"ltogeneration", "manufacturedat", "usagecount"}) {
+    for (const auto* key : {"ltogeneration", "manufacturedate", "usagecount"}) {
         if (cm.contains(key)) {
             tape[key]=std::move(cm[key]);
             cm.erase(key);
@@ -214,10 +258,95 @@ Json CmDecoder::decode(const Bytes& memory, const MamAttributes& supplied_attrib
     if(document.contains("usage"))details.erase("usage");
     if(details.contains("tape") && details["tape"].contains("cm"))details["tape"]["cm"].erase("nominalcapacitybytes");
     document.merge_patch(details);
+    group_applications(document,attributes);
     return document;
 }
-std::string CmDecoder::create_json(const Bytes& memory, const CmCapture& capture, const MamAttributes& attributes) const {
-    return ReportBuilder{}.from_raw_cm(memory,capture,attributes).dump(2)+"\n";
+std::string CmDecoder::create_json(const Bytes& memory) const {
+    return decode(memory).dump(2)+"\n";
+}
+namespace {
+/** @brief Preserve boolean observations and explicit non-boolean states in JSON. */
+Json state_value(TruthValue state) {
+    switch(state) {
+    case TruthValue::False: return false;
+    case TruthValue::True: return true;
+    case TruthValue::Unknown: return "unknown";
+    case TruthValue::Inapplicable: return "inapplicable";
+    }
+    throw std::invalid_argument("Invalid observation state");
+}
+const char* state_name(ScanTransport state){switch(state){
+    case ScanTransport::Unknown:return "unknown";case ScanTransport::Rfid:return "rfid";case ScanTransport::Scsi:return "scsi";}
+    throw std::invalid_argument("Invalid scan transport");}
+const char* state_name(ReadStatus state){switch(state){
+    case ReadStatus::Unknown:return "unknown";case ReadStatus::Complete:return "complete";
+    case ReadStatus::Partial:return "partial";case ReadStatus::Failed:return "failed";}
+    throw std::invalid_argument("Invalid read status");}
+bool blank(const std::string& value){return value.find_first_not_of(" \t\r\n")==std::string::npos;}
+}
+std::string CmDecoder::create_json(const Bytes& memory,const std::string& scanner,const std::string& schema_version) const {
+    ReportMetadata metadata;metadata.scanner=scanner;metadata.schema_version=schema_version;
+    return create_json(memory,metadata);
+}
+Json CmDecoder::with_metadata(const Json& fields,const ReportMetadata& metadata) const {
+    if(blank(metadata.scanner) || blank(metadata.schema_version))throw std::invalid_argument("Scanner and schema version must not be blank");
+    Json info={{"scanner",metadata.scanner},{"schemaversion",metadata.schema_version}};
+    if(!metadata.creator.empty())info["creator"]=metadata.creator;
+    if(!metadata.software_version.empty())info["softwareversion"]=metadata.software_version;
+    info["scantimestamp"]=std::chrono::duration_cast<std::chrono::seconds>(
+        std::chrono::system_clock::now().time_since_epoch()).count();
+    info["eventid"]=boost::uuids::to_string(boost::uuids::random_generator()());
+    info["transport"]=state_name(metadata.transport);info["readstatus"]=state_name(metadata.read_status);
+    info["cmupdated"]=state_value(metadata.cm_updated);info["leaderloaded"]=state_value(metadata.leader_loaded);
+    Json document={{"metadata",std::move(info)}};
+    for(const auto& [key,value]:fields.items())document[key]=value;
+    return document;
+}
+Json CmDecoder::parse_json(const std::string& text) const {
+    auto report=Json::parse(text);
+    const auto require=[](bool valid,const char* message){if(!valid)throw std::runtime_error(message);};
+    require(report.is_object(),"Squiz report must be an object");
+    require(report.contains("metadata") && report["metadata"].is_object(),"Squiz metadata object is missing");
+    require(report.contains("tape") && report["tape"].is_object() && !report["tape"].empty(),"Squiz tape object is missing or empty");
+    const auto& metadata=report["metadata"];
+    for(const auto* key:{"creator","scanner","schemaversion","eventid"})
+        require(metadata.contains(key) && metadata[key].is_string() && !blank(metadata[key].get<std::string>()),"Squiz metadata identity is incomplete");
+    require(metadata.contains("scantimestamp") && metadata["scantimestamp"].is_number_integer(),"Squiz creation time must be epoch seconds");
+    if(!metadata["scantimestamp"].is_number_unsigned())require(metadata["scantimestamp"].get<int64_t>()>=0,"Squiz creation time must be nonnegative");
+    require(!report.contains("source") && !report.contains("vendor"),"External enrichment sections are not supported");
+    const auto& tape=report["tape"];
+    if(tape.contains("cm"))require(tape["cm"].is_object(),"Squiz CM section must be an object");
+    if(tape.contains("app")) {
+        const auto& app=tape["app"];require(app.is_object(),"Squiz applications must be an object");
+        for(const auto* key:{"ltfs","squiz"})if(app.contains(key))require(app[key].is_object(),"Known application section must be an object");
+        if(app.contains("unknown"))require(app["unknown"].is_array(),"Unknown applications must be an array");
+    }
+    if(report.contains("usage")) {
+        require(report["usage"].is_array(),"Squiz usage must be an array");
+        for(const auto& mount:report["usage"])require(mount.is_object(),"Squiz usage entries must be objects");
+    }
+    return report;
+}
+std::string CmDecoder::create_json(const CmRead& input,const ReportMetadata& metadata) const {
+    const auto fields=std::holds_alternative<Bytes>(input.data)?decode(std::get<Bytes>(input.data)):
+        decode_mam_partitions(std::get<std::map<uint8_t,MamAttributes>>(input.data));
+    auto report=with_metadata(fields,metadata);
+    if(!input.previous_report.empty()) {
+        const auto previous=parse_json(input.previous_report);
+        const auto old_tape=previous.at("tape"),new_tape=report.at("tape");
+        const auto chip=[](const Json& tape){return tape.value("cm",Json::object()).value("chipid",std::string{});};
+        if(chip(old_tape)!=chip(new_tape) || old_tape.value("serial",std::string{})!=new_tape.value("serial",std::string{}) ||
+            previous.at("metadata").at("scanner")!=metadata.scanner)
+            throw std::runtime_error("Updated CM does not match the original scan");
+        report["metadata"]["eventid"]=previous.at("metadata").at("eventid");
+        report["metadata"]["scantimestamp"]=previous.at("metadata").at("scantimestamp");
+    }
+    const auto text=report.dump(2)+"\n";
+    parse_json(text);
+    return text;
+}
+std::string CmDecoder::create_json(const Bytes& memory,const ReportMetadata& metadata) const {
+    return create_json(CmRead{memory,{}},metadata);
 }
 Json CmDecoder::decode_mam_attributes(const MamAttributes& attributes) const {
     Json tape=Json::object();
@@ -227,7 +356,7 @@ Json CmDecoder::decode_mam_attributes(const MamAttributes& attributes) const {
     };
     put("manufacturer",0x0400,8);
     put("serial",0x0401,32);
-    put("manufacturedat",0x0406,8);
+    put("manufacturedate",0x0406,8);
     int generation{};
     const auto density=attributes.find(0x0405);
     if(density!=attributes.end() && density->second.format==0 && density->second.bytes.size()==1) {
@@ -257,9 +386,7 @@ Json CmDecoder::decode_mam_attributes(const MamAttributes& attributes) const {
     auto details=decode_mam_details(attributes);
     if(result.contains("ltfs"))details.erase("application");
     result.merge_patch(details);
+    group_applications(result,attributes);
     return result;
-}
-std::string CmDecoder::create_mam_json(const MamAttributes& attributes,const CmCapture& capture) const {
-    return ReportBuilder{}.from_mam_attributes(attributes,capture).dump(2)+"\n";
 }
 }

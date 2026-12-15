@@ -102,7 +102,7 @@ int main() {
         memory[0]=1; memory[1]=2; memory[2]=3; memory[3]=4; memory[4]=4; memory[5]=4; memory[7]=1;
         const auto report = create_report(chip,memory);
         const auto body = nlohmann::ordered_json::parse(report.json);
-        require(body.at("creator") == "LTO Squiz", "Reports must identify their creator");
+        require(body.at("metadata").at("creator") == "LTO Squiz", "Reports must identify their creator");
         require(report.filename == "01020304.squiz" && body["tape"]["cm"]["bytecount"] == 4096, "Raw report/filename mismatch");
         require(!body["tape"].contains("ltogeneration") && !body.contains("ltfs"), "Unknown generation and LTFS must be omitted");
         require(!body.contains("barcode") && !body["tape"].contains("manufacturer") && !body.contains("mam") && !body.contains("mamavailability"), "Sections without data must be omitted");
@@ -123,7 +123,7 @@ int main() {
         auto details = body;
         details["tape"]["ltogeneration"] = 6;
         details["tape"]["usagecount"] = "0";
-        details["ltfs"] = {{"isltfs",true}};
+        details["tape"]["app"]["ltfs"] = {{"isltfs",true}};
         auto described = report; described.json = details.dump();
         require(scan_notification(described).find(L"LTO-6 | LTFS\nUsage count: 0") != std::wstring::npos, "Completion balloon must include available details and zero counts");
         details["tape"]["ltogeneration"] = 4; described.json = details.dump();

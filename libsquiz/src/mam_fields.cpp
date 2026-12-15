@@ -82,7 +82,7 @@ Json application_fields(const MamAttributes& a){
         const auto s=date.get<std::string>();
         if(s.size()==12 && s.find_first_not_of("0123456789")==std::string::npos && valid_date(s.substr(0,8))){
             const auto h=std::stoi(s.substr(8,2)),m=std::stoi(s.substr(10,2));
-            if(h<=24 && m<60 && (h!=24 || m==0))j["mamwrittenat"]=s.substr(0,4)+"-"+s.substr(4,2)+"-"+s.substr(6,2)+"T"+s.substr(8,2)+":"+s.substr(10,2);
+            if(h<=24 && m<60 && (h!=24 || m==0))j["mamwrittendatetime"]=s.substr(0,4)+"-"+s.substr(4,2)+"-"+s.substr(6,2)+"T"+s.substr(8,2)+":"+s.substr(10,2);
         }
     }
     const auto pool=mam_text(a,0x0808,160);
@@ -157,32 +157,6 @@ Json CmDecoder::decode_mam_details(const MamAttributes& a) const {
         if(!drive.empty())j["usage"].push_back({{"mountsago",n},{"drive",std::move(drive)}});
     }
     const auto app=detail::application_fields(a);if(!app.empty())j["application"]=app;
-    const auto vendor=decode_vendor_attributes(a);if(!vendor.empty())j["vendor"]=vendor;
     return j;
-}
-Json CmDecoder::decode_vendor_attributes(const MamAttributes& a,const std::string& drive_vendor) const {
-    Json fields=Json::object();
-    auto vendor=drive_vendor;while(!vendor.empty() && vendor.back()==' ')vendor.pop_back();
-    for(const auto& [id,attribute]:a){
-        // Private extensions only; do not repeat LTFS or Squiz interpretation.
-        if(id<0x1000 || id==0x1623 || id==0x1700 || attribute.bytes.empty())continue;
-        std::ostringstream hex;hex<<"0x"<<std::hex<<std::nouppercase<<std::setw(4)<<std::setfill('0')<<id;
-        std::string key=hex.str();
-        Json field={{"format",attribute.format==0?"binary":attribute.format==1?"ascii":attribute.format==2?"text":"reserved"},
-            {"bytecount",attribute.bytes.size()},{"readonly",attribute.read_only}};
-        if(vendor=="IBM"){
-            if(id==0x1000 && attribute.format==0 && attribute.bytes.size()==28)key="uniquecartridgeidentity";
-            else if(id==0x1001 && attribute.format==0 && attribute.bytes.size()==24)key="alternateuniquecartridgeidentity";
-            else if(id==0x1010 && attribute.format==0 && attribute.bytes.size()==1){key="mediumoptimizationneeded";field["value"]=attribute.bytes[0]!=0;}
-            else if(id==0x1011 && attribute.format==0 && attribute.bytes.size()==1){key="mediumoptimizationversion";field["value"]=attribute.bytes[0];}
-            else if(id==0x1100 && attribute.format==0 && attribute.bytes.size()==8){key="totaltapemotionmetres";field["value"]=detail::decimal(attribute.bytes,0,8);}
-            if(key!=hex.str())field["attributeid"]=hex.str();
-        }
-        if(attribute.format==1)put(field,"value",ascii_field(a,id,attribute.bytes.size()));
-        else if(attribute.format==2)put(field,"value",detail::mam_text(a,id,attribute.bytes.size()));
-        fields[key]=std::move(field);
-    }
-    if(fields.empty())return Json::object();
-    return Json{{"attributes",std::move(fields)}};
 }
 }

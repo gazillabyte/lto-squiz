@@ -225,8 +225,11 @@ void collect_work(HWND window) {
                                 if(!out)throw std::runtime_error("Cannot save the CM pre-write backup");
                                 if(!cm_updates_enabled.load() || closing.load())throw std::runtime_error("CM update disabled before programming");
                                 squiz::write_raw_memory(target,plan.before,plan.after,plan.blocks,true,trace);
-                                report.json=squiz::ReportBuilder{}.from_raw_cm(plan.after,{squiz::utf8(target.reader),report.event_id,
-                                    body.at("capturedat").get<std::string>(),report.chip_id,target.cm_info->type}).dump(2)+"\n";
+                                squiz::ReportMetadata metadata;metadata.scanner=squiz::utf8(target.reader);metadata.schema_version="1.0";
+                                metadata.software_version=body.at("metadata").value("softwareversion",std::string{});
+                                metadata.transport=squiz::ScanTransport::Rfid;metadata.read_status=squiz::ReadStatus::Complete;
+                                metadata.cm_updated=squiz::TruthValue::True;metadata.leader_loaded=squiz::TruthValue::Inapplicable;
+                                report.json=squiz::CmDecoder{}.create_json(squiz::CmRead{plan.after,report.json},metadata);
                                 cm_update_status=L"Squiz CM update verified.";
                                 if(confirm_update && !closing.load())PostMessageW(window,cm_update_verified_message,0,0);
                             }
@@ -566,7 +569,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR arguments, int) {
     squiz::Log log;
     app_log = &log;
     log_path = log.path().wstring();
-    log.write(paths.empty()?L"LTO Squiz 1.0.1 launch; starting discovery.":L"LTO Squiz 1.0.1 launch; opening saved reports without scanning or delivery.");
+    log.write(paths.empty()?L"LTO Squiz 1.0.3 launch; starting discovery.":L"LTO Squiz 1.0.3 launch; opening saved reports without scanning or delivery.");
     try{
         UINT32 length{};
         if(GetCurrentPackageFullName(&length,nullptr)==APPMODEL_ERROR_NO_PACKAGE)

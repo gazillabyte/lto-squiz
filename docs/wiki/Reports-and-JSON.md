@@ -20,23 +20,21 @@ Files contain Unicode text encoded as **UTF-8**. JSON keys remain lowercase; the
 
 | Field or section | Meaning |
 | --- | --- |
-| creator | `LTO Squiz`. |
-| schemaversion | Report schema version. |
-| eventid, capturedat | Unique read-event ID and UTC capture timestamp. |
-| reader | Selected reader's name. |
+| metadata.creator | `LTO Squiz`. |
+| metadata.schemaversion | Report schema version. |
+| metadata.eventid, metadata.scantimestamp | Unique read-event ID and capture time as integer UTC Unix epoch seconds. |
+| metadata.scanner | Selected scanner or tape-drive model. |
 | tape.manufacturer, tape.serial | Cartridge manufacturer and cartridge serial, when decoded. |
-| tape.ltogeneration, tape.manufacturedat | Verified generation and manufacture date. |
+| tape.ltogeneration, tape.manufacturedate | Verified generation and manufacture date. |
 | tape.usagecount | Supported thread/load count, not RFID scan count. |
 | tape.cm | Chip ID, numeric transponder type, byte counts and available count source. |
 | usage | Available recorded drive identities and usage statistics. |
 | health | Supported cartridge health information. |
 | barcode | Barcode and source, if available; not invented from the chip ID. |
-| source | CLI transport, drive and available library slot/barcode information. |
-| tape.squiz | Valid Squiz application data, including available barcode, scan time/UUID and update counter. |
-| vendor | Named private MAM extensions and available decoded values/metadata. |
-| ltfs | Recognized LTFS metadata for an eligible LTO-5-or-newer cartridge. |
+| tape.app.squiz | Valid Squiz application data, including available barcode, scan time/UUID and update counter. |
+| tape.app.ltfs | Recognized LTFS metadata for an eligible LTO-5-or-newer cartridge. |
 
-CM type values `1`, `2` and `3` describe the transponder type; they are not LTO generation numbers. Raw CM memory and a raw MAM section are not exported in the JSON. Optional decoded fields depend on the CM layout and data actually available.
+CM type values `1`, `2` and `3` describe the transponder type; they are not LTO generation numbers. The full raw CM image and a raw MAM section are not exported. Unknown application payloads are retained individually as hex under `tape.app.unknown`. Optional decoded fields depend on the CM layout and data actually available.
 
 For exact keys, authentication headers, counter semantics and a synthetic example, see the [endpoint and JSON specification](https://github.com/gazillabyte/lto-squiz/blob/main/endpoint-license.md).
 
@@ -46,3 +44,19 @@ Reports contain operational identifiers and usage information. Review them befor
 ## Opening saved reports
 
 Windows associates `.squiz` reports with LTO Squiz. Double-click a report to display its data in the property-grid dialog; additional files use the existing instance. Opening a saved file does not scan a reader, update a CM chip, call vendor callbacks or upload data. A viewer started this way exits when its last report window closes. Existing `.json` reports can also be opened explicitly with LTO Squiz; `.json` is not registered as an application-owned extension. The content remains UTF-8 JSON.
+
+Application data is grouped under `tape.app`: `ltfs` and `squiz` contain recognized decoded fields. `unknown` is an array of nonempty unrecognized host application attributes, each with `attributeid`, numeric `format`, `readonly`, `bytecount` and lossless lowercase `rawhex`. Hex preserves all padding, binary bytes and invalid text. Unknown data is retained without claiming a vendor identity. Absent sections are omitted. Partition-specific unknown records use `tape.partitions[].app.unknown`; shared records appear once under `tape.app.unknown`. This changes the former root `ltfs` and `tape.squiz` paths.
+
+Desktop and CLI reports share a first `metadata` object generated in libsquiz, including `creator`, `scanner`, `schemaversion`, `softwareversion`, `eventid`, integer UTC epoch `scantimestamp`, `transport`, `readstatus`, `cmupdated` and `leaderloaded`. Event UUID and creation time are generated internally. Both operation observations accept true, false, `"unknown"` or `"inapplicable"`. A verified update sets `cmupdated` to true without replacing the scan event. SCSI leader state comes from observed drive status rather than load permission; RFID uses inapplicable. Legacy capture-based report builders have been removed.
+
+Standard non-LTFS application fields, such as attribute 0x0803, are decoded by name directly under `tape.app.usermediumtextlabel` and are not repeated under unknown. For LTFS, these fields remain under `tape.app.ltfs`. Invalid or unsupported application payloads remain raw. The desktop displays `scantimestamp`, `lastscantimestamp` and `dispatchtimestamp` in the local timezone with an offset; saved JSON and HTTP requests retain UTC epoch seconds. LTFS MAM date text has no timezone and is not converted.
+
+All clients call the same `CmDecoder::create_json(CmRead, ReportMetadata)` entry point. Host/library enrichment is removed. `parse_json()` performs a structural sanity check without depending on field order or validating every decoded value. CLI reports without a verified CMID use an event-UUID filename, not a library barcode.
+
+## Structural checks
+
+`CmDecoder::parse_json()` checks key structural indicators: an object report with metadata identity/time, a nonempty tape object, and object/array shapes for optional CM, application and usage sections. Fields can appear in any order, and optional decoded values are not individually validated. This is a format sanity check, not proof that tape data is readable or that the report is authentic.
+
+## Migration from 1.0.2
+
+Use `metadata.creator`, `metadata.scanner`, `metadata.schemaversion`, `metadata.eventid` and `metadata.scantimestamp` instead of root envelope fields. `scantimestamp` is integer UTC epoch seconds. LTFS moves from root `ltfs` to `tape.app.ltfs`; Squiz moves from `tape.squiz` to `tape.app.squiz`. Non-LTFS standard labels live directly under `tape.app`. The removed `source` and drive-dependent `vendor` enrichment sections have no replacement. Only agreed acquisition metadata and cartridge-derived fields are emitted.

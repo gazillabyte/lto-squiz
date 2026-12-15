@@ -39,7 +39,41 @@ class Wizard:
 
     def answer(self, title, data=b"\r"):
         self.wait(title)
+        keys = {
+            "Library selected automatically": "changer",
+            "Tape drive selected automatically": "drives[].device",
+            "Drive bay selected automatically": "drives[].element, drives[].confirmed_mapping",
+            "Select tape drives": "drives[].device",
+            "Match tape drive to library bay": "drives[].element, drives[].confirmed_mapping",
+            "May Squiz unload": "allow_startup_unload",
+            "May Squiz fully": "allow_full_load",
+            "Barcode filter": "barcode_filter",
+            "JSON report directory": "output_dir",
+            "Log file": "log_file",
+            "Is it OK if we update": "read_only",
+            "Continue after": "continue_on_error",
+            "HTTPS upload URL": "http.url",
+        }
+        for prefix, key in keys.items():
+            if title.startswith(prefix):
+                self.wait("YAML key: " + key)
+                break
         os.write(self.master, data)
+
+    def verify_review_keys(self):
+        self.wait("Review configuration")
+        self.wait("[version]")
+        text = "\n".join(self.screen.display)
+        os.write(self.master, b"\x1b[6~")  # Page Down reaches the remaining review rows.
+        self.wait("[http.ca_bundle]")
+        text += "\n" + "\n".join(self.screen.display)
+        for key in ("version", "changer", "transport_element", "drives[0].device",
+                    "drives[0].element", "drives[0].confirmed_mapping", "cm_update.barcode",
+                    "allow_full_load", "read_only", "move_media", "allow_startup_unload",
+                    "barcode_filter", "output_dir", "log_file", "timeout", "continue_on_error",
+                    "http.url", "http.user", "http.password_env", "http.ca_bundle"):
+            assert "[" + key + "]" in text, (key, text)
+        assert "[read_only]: " in text and "Squiz CM writes" in text
 
     def close(self):
         if self.process.poll() is None:
@@ -56,21 +90,22 @@ with tempfile.TemporaryDirectory() as directory:
             wizard.answer("Tape drive selected automatically")
             wizard.answer("Drive bay selected automatically")
             wizard.answer("May Squiz unload an already-loaded tape?", b"\x1bOB\r" if update else b"\r")
+            wizard.answer("May Squiz fully load/thread tapes", b"\x1bOB\r" if not update else b"\r")
             # Existing default is editable, not appended to a blank hidden input.
             wizard.answer("Barcode filter", b"\x15!(CLN*)*\r")
             wizard.answer("JSON report directory")
             wizard.answer("Log file")
-            wizard.answer("Allow full header loading if CM-only access is unavailable?")
             wizard.answer("Is it OK if we update", b"\x1bOB\r" if update else b"\r")
             wizard.answer("Continue after recovered scan errors?")
             wizard.answer("HTTPS upload URL")
+            wizard.verify_review_keys()
             wizard.answer("Review configuration")
             filename = "update.yaml" if update else "readonly.yaml"
             wizard.answer("Where should the YAML", b"\x15" + filename.encode() + b"\r")
             wizard.answer("Configuration saved")
             assert wizard.process.wait(timeout=5) == 0
             content = (pathlib.Path(directory) / filename).read_text()
-            assert "allow_full_load: false" in content
+            assert "allow_full_load: " + ("false" if update else "true") in content
             assert "read_only: " + ("false" if update else "true") in content
             assert "move_media: true" in content
             assert "allow_startup_unload: " + ("true" if update else "false") in content
@@ -93,13 +128,14 @@ with tempfile.TemporaryDirectory() as directory:
         wizard.answer("Match tape drive to library bay")
         wizard.answer("synthetic-drive-2")
         wizard.answer("May Squiz unload an already-loaded tape?")
+        wizard.answer("May Squiz fully load/thread tapes")
         wizard.answer("Barcode filter")
         wizard.answer("JSON report directory")
         wizard.answer("Log file")
-        wizard.answer("Allow full header loading if CM-only access is unavailable?")
         wizard.answer("Is it OK if we update")
         wizard.answer("Continue after recovered scan errors?")
         wizard.answer("HTTPS upload URL")
+        wizard.verify_review_keys()
         wizard.answer("Review configuration")
         wizard.answer("Where should the YAML", b"\x15multiple.yaml\r")
         wizard.answer("Configuration saved")

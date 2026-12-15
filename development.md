@@ -6,7 +6,20 @@ Copyright (c) 2026 GazillaByte. Source code is licensed under MIT.
 
 ## Shared interpretation library
 
-Keep all raw CM and SCSI MAM interpretation, LTFS detection and JSON schema construction in [libsquiz](libsquiz/README.md). Both the desktop application and CLI link `squiz::squiz`; reader DLLs and SCSI transports only acquire bytes. The public API must remain C++17 and hardware independent, with nlohmann/json as its public dependency and header-only Boost CRC/UUID utilities for implementation. Keep device control, credentials, file persistence, event UUID/time generation, HTTP delivery and UI outside this library. Shared format encoding, ownership/CRC checks, update planning and callback-based verified MAM updates belong in libsquiz. Preserve JSON schema compatibility when refactoring. SDK installation is explicit (`--component libsquiz-sdk`), separate from normal application packaging. Run its standalone API tests, the existing decoder regressions and both application integrations after changes.
+Keep all raw CM and SCSI MAM interpretation, LTFS detection and JSON schema construction in [libsquiz](libsquiz/README.md). Both the desktop application and CLI link `squiz::squiz`; reader DLLs and SCSI transports only acquire bytes. The public API must remain C++17 and hardware independent, with nlohmann/json as its public dependency and header-only Boost CRC/UUID utilities for implementation. Keep device control, credentials, file persistence, HTTP delivery and UI outside this library. Generate the report event UUID and UTC epoch creation time inside the common JSON creator. Shared format encoding, ownership/CRC checks, update planning and callback-based verified MAM updates belong in libsquiz. Preserve JSON schema compatibility when refactoring. SDK installation is explicit (`--component libsquiz-sdk`), separate from normal application packaging. Run its standalone API tests, the existing decoder regressions and both application integrations after changes.
+
+## Non-negotiable: one CM-to-JSON method
+
+**Every report generator MUST call the exact same CM-to-JSON method in libsquiz: `CmDecoder::create_json(const CmRead&, const ReportMetadata&)`.** This applies to the Windows desktop, Windows CLI, Linux CLI and every future reader/source. Linking the same library or using the same class through different report-generation paths does not satisfy this rule.
+
+- There is one authoritative method for constructing the complete report, its metadata, field names, hierarchy, omission rules and serialization. Desktop and CLI code must not assemble, reshape, rename, enrich or patch report JSON before saving, displaying, uploading or invoking callbacks.
+- Reader/transport adapters acquire bytes and describe their actual input representation. Format-specific parsing belongs in libsquiz and feeds the common creator. A logical SCSI MAM attribute response must never be presented as a complete raw RFID CM image.
+- Equivalent source data must produce the same CM-derived fields, regardless of reader or client. Automatically generated event UUID/time and explicitly supplied, agreed acquisition metadata are the only expected report-envelope differences.
+- Missing input data stays missing. Never fabricate a CMID, a mount snapshot or per-mount statistics to make a transport appear equivalent. Shared creation does not excuse an undocumented acquisition gap.
+- Host/device paths, current drive identifiers, changer/slot addresses, library-barcode fallbacks and drive-dependent vendor naming must not enter reports. The former enrichment API is removed, not disabled or retained for future reuse. Any future enrichment requires a fresh design discussion and explicit agreement.
+- Tests must prove that desktop and CLI use the common creator, that equivalent inputs preserve all supported CM fields and mount statistics, and that forbidden enrichment cannot return. Test fixtures must be synthetic; real scans remain untracked.
+
+This is an architectural requirement, not a preference or a temporary convention. Do not introduce a client-specific report builder as a shortcut.
 
 ## Scan data and test fixtures
 
@@ -107,3 +120,5 @@ MAM field interpretation belongs in libsquiz/src/mam_fields.cpp and cm_decode.cp
 
 
 Saved report documents use the shared `squiz::report_file_extension` (`.squiz`); configuration files retain their own formats. Windows file activation is a bounded read-only path: parse Unicode command-line filenames, validate UTF-8 JSON/tape content, then display the existing grid. A viewer-only startup must not initialize readers, callbacks, uploads or CM writes. Forward additional opens to the existing instance through bounded WM_COPYDATA path arrays and handle them asynchronously on its UI thread. Never interpret document fields as commands or delivery configuration. Unpackaged registration uses per-user ProgID/OpenWith entries and respects protected UserChoice; MSIX uses its declarative file association.
+
+`CmDecoder::parse_json()` checks structural landmarks only: report/metadata/tape objects, identifying metadata and integer epoch creation time, and optional application/usage section shapes. It must not depend on key order or require every decoded field. This sanity check does not prove authenticity or hardware completeness.

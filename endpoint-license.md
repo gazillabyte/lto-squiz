@@ -4,7 +4,7 @@ Version 1.0. Copyright (c) 2026 GazillaByte. This specification is licensed unde
 
 ## Client behavior
 
-The development tape-drive CLI described in [cli.md](cli.md) uses the same HTTPS POST, Basic authentication, `Idempotency-Key` and `X-File-Name` contract. It takes connection settings from command-line options/environment variables rather than the tray app's Windows credential record. It saves the report before attempting HTTP delivery and makes no request when no endpoint is supplied. Standard drive commands do not normally expose the RFID chip ID: drive reports omit unavailable fields and use a safe cartridge-serial filename with a stable UUID suffix, or an event-UUID filename when the serial is unavailable. Endpoints accepting CLI reports must not require an eight-digit chip ID or filename. Their `source.transport` is `scsi-mam`; optional library source fields identify the changer, original storage element and selected drive element. The shared schema version remains 1.0; these are optional fields.
+The tape-drive CLI described in [cli.md](cli.md) uses the same HTTPS delivery contract and common CM-to-JSON creator as the desktop. Reports contain agreed metadata and cartridge-derived fields only: no host/library `source` section, current-drive identifiers, slot addresses or external barcode fallback. Without a verified CMID, filenames use `scan-<event UUID>.squiz` so different cartridges cannot overwrite one another. A verified CMID uses `<CMID>.squiz`.
 
 The optional local DLL callback and the nonmodal viewer fallback are specified in [callback.md](callback.md). They use the same saved UTF-8 JSON. An HTTP failure does not suppress the DLL callback; the HTTP contract below is unchanged.
 
@@ -39,11 +39,18 @@ The following example is entirely synthetic and contains no cartridge scan data.
 
 ```json
 {
-  "creator": "LTO Squiz",
-  "schemaversion": "1.0",
-  "eventid": "00000000-0000-4000-8000-000000000001",
-  "capturedat": "2020-01-01T00:00:00.000Z",
-  "reader": "Example reader",
+  "metadata": {
+    "creator": "LTO Squiz",
+    "schemaversion": "1.0",
+    "eventid": "00000000-0000-4000-8000-000000000001",
+    "scantimestamp": 1577836800,
+    "scanner": "Example reader",
+    "softwareversion": "1.0.2",
+    "transport": "rfid",
+    "readstatus": "complete",
+    "cmupdated": false,
+    "leaderloaded": "inapplicable"
+  },
   "tape": {
     "manufacturer": "TESTCO",
     "serial": "TEST000001",
@@ -58,11 +65,11 @@ The following example is entirely synthetic and contains no cartridge scan data.
 
 | Field | Definition |
 | --- | --- |
-| `creator` | Required string, `LTO Squiz`. |
-| `schemaversion` | Required string, currently `1.0`. |
-| `eventid` | Required UUID unique to this read event. |
-| `capturedat` | Required UTC timestamp in ISO 8601 format, including milliseconds and `Z`. |
-| `reader` | The Windows PC/SC reader name. |
+| `metadata.creator` | Required string, `LTO Squiz`. |
+| `metadata.schemaversion` | Required string, currently `1.0`. |
+| `metadata.eventid` | Required UUID unique to this report event. |
+| `metadata.scantimestamp` | Required JSON integer containing UTC Unix epoch seconds, matching the units of `tape.app.squiz.lastscantimestamp`. No milliseconds or date string. |
+| `metadata.scanner` | Scanner or tape-drive model. |
 | `tape.cm.chipid` | Required eight-character uppercase hexadecimal chip ID. Must match the filename stem. |
 | `tape.cm.type` | Required numeric CM transponder type: `1`, `2`, or `3`, without zero padding. This is separate from tape generation. |
 | `barcode.value` | Barcode string when available. Do not derive a barcode from the chip ID. |
@@ -79,7 +86,7 @@ All JSON keys use lowercase letters, including nested fields and hexadecimal att
 | `tape.cm.nominalcapacitybytes` | Capacity from the chip header; usable memory can be smaller. |
 | `tape.ltogeneration` | Cartridge generation decoded from a validated manufacturer page. CM type/capacity does not imply generation. |
 | `tape.serial` | Cartridge serial from the validated manufacturer page. Separate from chip ID. |
-| `tape.manufacturedat` | Manufacturer date in its eight-character `YYYYMMDD` representation. |
+| `tape.manufacturedate` | Manufacturer date in its eight-character `YYYYMMDD` representation. |
 | `tape.usagecount` | Verified raw CM thread count, or normalized MAM `0x0003` load count when supplied. Decimal string to preserve precision. |
 | `tape.cm.usagecountsource` | `CM cartridge-status thread count` for a validated CM status counter, or `MAM 0x0003 load count` when a valid normalized MAM load count is supplied (takes precedence). Omitted when no supported counter is available. It is not the number of RFID scans. |
 | `media.servowritermanufacturer` | Available printable media-manufacturer/servowriter identity. |
@@ -89,17 +96,17 @@ All JSON keys use lowercase letters, including nested fields and hexadecimal att
 | `usage[].stats` | The item's thread count, data sets read/written, retry/error counters, and suspended-write counters. Do not sum cumulative snapshots together. |
 | `health.tapealertclear`, `health.tapealertflags`, `health.tapealertsource` | Named TapeAlert conditions and their source. Raw bitmaps are omitted. |
 | `health.unloadstatuscode`, `health.unloadstatus` | Available numeric last-unload code and recognized description. |
-| `ltfs.eligible` | True when a known generation is at least LTO-5 and LTFS data is present. |
-| `ltfs.isltfs` | True when the LTFS application-name marker is present. This does not verify the tape index. |
-| `ltfs.evidence` | Explanation of the available evidence. |
+| `tape.app.ltfs.eligible` | True when a known generation is at least LTO-5 and LTFS data is present. |
+| `tape.app.ltfs.isltfs` | True when the LTFS application-name marker is present. This does not verify the tape index. |
+| `tape.app.ltfs.evidence` | Explanation of the available evidence. |
 
 The DLL supplies raw bytes; the executable validates and interprets them. A complete raw read is required before creating a report. The current hardware sample returned 8,160 usable bytes from an 8 KiB nominal chip and identifies an LTO-4 cartridge. Failed or interrupted reads produce no partial report and are retried on a later poll. Reader access is serialized, so a full read can delay a scheduled presence check while the UI remains responsive.
 
 Report JSON is created by `CmDecoder::create_json()`. See [decoder.md](decoder.md) for supported page versions, checks, and limitations. 64-bit data-set counters are decimal strings; data-set counts are not byte counts. Unsupported modern health fields are omitted even when a verified thread count is available.
 
-The entire `ltfs` section is omitted when generation is below 5 or unknown, or no valid LTFS application marker is available. No absent/negative LTFS status is added to the tray icon or notification. The executable includes decoding for these normalized MAM attributes, as specified by [SNIA LTFS 2.5.1, section 10](https://www.snia.org/sites/default/files/technical-work/ltfs/release/SNIA-LTFS-Format-2-5-1-Standard.pdf). **The physical NFC CM application-page mapping is not yet verified.** The executable receives raw CM for interpretation but does not serialize the full raw memory into JSON. Unavailable MAM/LTFS fields are omitted; supplying this specification alone does not establish that mapping.
+The entire `tape.app.ltfs` section is omitted when generation is below 5 or unknown, or no valid LTFS application marker is available. No absent/negative LTFS status is added to the tray icon or notification. The executable includes decoding for these normalized MAM attributes, as specified by [SNIA LTFS 2.5.1, section 10](https://www.snia.org/sites/default/files/technical-work/ltfs/release/SNIA-LTFS-Format-2-5-1-Standard.pdf). **The physical NFC CM application-page mapping is not yet verified.** The executable receives raw CM for interpretation but does not serialize the full raw memory into JSON. Unavailable MAM/LTFS fields are omitted; supplying this specification alone does not establish that mapping.
 
-| MAM attribute | JSON under `ltfs`, except barcode | Handling |
+| MAM attribute | JSON under `tape.app.ltfs`, except barcode | Handling |
 | --- | --- | --- |
 | `0x0800` | `applicationvendor` | 8-byte ASCII; software vendor, separate from cartridge manufacturer. |
 | `0x0801` | `applicationname` | 32-byte ASCII; LTFS marker for eligible generations. |
@@ -129,9 +136,9 @@ Raw MAM attribute bytes are used internally for decoding and are not included as
 
 Interpretation is implemented once in `libsquiz`, for both Windows desktop/RFID and Windows/Linux CLI reports. Transports supply attributes or raw bytes; writers do not decode them. No generic attribute dump or application-specific hex payload is emitted.
 
-For LTFS, `ltfs` includes populated application vendor/name/version/format version, localized medium label, `mamwrittenat`, `owninghost`, `mediapoolname` and `mediapooladditionalinfo`. Non-LTFS host metadata uses one `application` object instead. MAM date/time is application-supplied `YYYY-MM-DDTHH:MM`, without invented seconds or timezone. Valid 24:00 end-of-day notation is preserved. Invalid/empty dates and unsupported encodings are omitted. ASCII (including explicit localization zero), UTF-8 and UCS-2BE are supported. Media-pool name and bracketed additional information are separated according to LTFS 2.5.1 section F.4.1.1; additional information remains text unless its producer's format is documented.
+For LTFS, `ltfs` includes populated application vendor/name/version/format version, localized medium label, `mamwrittendatetime`, `owninghost`, `mediapoolname` and `mediapooladditionalinfo`. Non-LTFS host metadata uses one `application` object instead. MAM date/time is application-supplied `YYYY-MM-DDTHH:MM`, without invented seconds or timezone. Valid 24:00 end-of-day notation is preserved. Invalid/empty dates and unsupported encodings are omitted. ASCII (including explicit localization zero), UTF-8 and UCS-2BE are supported. Media-pool name and bracketed additional information are separated according to LTFS 2.5.1 section F.4.1.1; additional information remains text unless its producer's format is documented.
 
-`ltfs.volumechangereference` has a lossless decimal `value` and reliability indicator. `ltfs.volumecoherencyinformation` names `indexgeneration`, `indexblock`, `acsiversion`, and `changereferencematches`/`volumeuuidmatches` where independently comparable. The canonical UUID is `ltfs.volumeuuid`, sourced from attribute 0x0820 or LTFS ACSI when 0x0820 is unavailable. Matching UUIDs/references are not repeated in VCI. Disagreements remain as `recordedvolumeuuid`/`recordedchangereference`. Successful decoding alone does not verify the tape index. Old `applicationspecifichex`, `vcrhex` and duplicate `ltfsvolumeuuid` fields are no longer emitted.
+`tape.app.ltfs.volumechangereference` has a lossless decimal `value` and reliability indicator. `tape.app.ltfs.volumecoherencyinformation` names `indexgeneration`, `indexblock`, `acsiversion`, and `changereferencematches`/`volumeuuidmatches` where independently comparable. The canonical UUID is `tape.app.ltfs.volumeuuid`, sourced from attribute 0x0820 or LTFS ACSI when 0x0820 is unavailable. Matching UUIDs/references are not repeated in VCI. Disagreements remain as `recordedvolumeuuid`/`recordedchangereference`. Successful decoding alone does not verify the tape index. Old `applicationspecifichex`, `vcrhex` and duplicate `ltfsvolumeuuid` fields are no longer emitted.
 
 | JSON path | Meaning |
 |---|---|
@@ -154,13 +161,12 @@ When several partition maps are supplied, libsquiz emits capacity and LTFS `volu
 
 ### Vendor extensions
 
-`vendor.attributes` contains nonempty private MAM extensions with IDs at or above `0x1000`, excluding the separately handled LTFS lock (`0x1623`) and Squiz record (`0x1700`). This section is built in libsquiz for both raw/supplemental MAM and SCSI inputs. It is omitted when no eligible fields are present. RFID layouts without a verified logical attribute format do not acquire speculative vendor decoding.
-
-Unknown entries use lowercase hexadecimal ID keys, for example `vendor.attributes["0x1401"]`. Each entry records `format`, `bytecount` and `readonly`. Valid ASCII or supported localized text also has `value`. Undocumented binary values are not hex dumped or interpreted as arbitrary counters, dates or strings. An attribute does not automatically carry its field name or establish which backup product wrote it.
-
-When SCSI inquiry identifies the drive vendor as IBM and the descriptor has the documented format/length, known keys include `uniquecartridgeidentity` (`0x1000`, metadata only), `alternateuniquecartridgeidentity` (`0x1001`, metadata only), `mediumoptimizationneeded` (`0x1010`, boolean), `mediumoptimizationversion` (`0x1011`, integer) and `totaltapemotionmetres` (`0x1100`, lossless decimal string). Named entries include `attributeid`. These mappings follow IBM GA32-0928-05 section 6.5.2.5; names are not inferred solely from numeric IDs on unrelated drives. No NetBackup-specific binary layout is assumed.
-
-In multi-partition reports, identical attributes present in every partition appear once in root `vendor`. Values which differ or occur only in some partitions appear in their respective `tape.partitions[].vendor` sections. Standard metadata, LTFS and Squiz fields are not repeated in vendor extensions.
-
+Host/library and drive-dependent vendor enrichment has been removed. Unknown host application payloads remain under `tape.app.unknown`.
 
 Report filenames and the `X-File-Name` header now use `.squiz` in desktop and CLI writers. This changes the document extension only; serialization, UTF-8 encoding, JSON schema, callback stream bytes and HTTP `Content-Type: application/json` remain unchanged.
+
+Application data is grouped under `tape.app`: `ltfs` and `squiz` contain recognized decoded fields. `unknown` is an array of nonempty unrecognized host application attributes, each with `attributeid`, numeric `format`, `readonly`, `bytecount` and lossless lowercase `rawhex`. Hex preserves all padding, binary bytes and invalid text. Unknown data is retained without claiming a vendor identity. Absent sections are omitted. Partition-specific unknown records use `tape.partitions[].app.unknown`; shared records appear once under `tape.app.unknown`. This changes the former root `ltfs` and `tape.squiz` paths.
+
+Desktop and CLI reports share a first `metadata` object generated in libsquiz, including `creator`, `scanner`, `schemaversion`, `softwareversion`, `eventid`, integer UTC epoch `scantimestamp`, `transport`, `readstatus`, `cmupdated` and `leaderloaded`. Event UUID and creation time are generated internally. Both operation observations accept true, false, `"unknown"` or `"inapplicable"`. A verified update sets `cmupdated` to true without replacing the scan event. SCSI leader state comes from observed drive status rather than load permission; RFID uses inapplicable. Legacy capture-based report builders have been removed.
+
+Standard non-LTFS application fields, such as attribute 0x0803, are decoded by name directly under `tape.app.usermediumtextlabel` and are not repeated under unknown. For LTFS, these fields remain under `tape.app.ltfs`. Invalid or unsupported application payloads remain raw. The desktop displays `scantimestamp`, `lastscantimestamp` and `dispatchtimestamp` in the local timezone with an offset; saved JSON and HTTP requests retain UTC epoch seconds. LTFS MAM date text has no timezone and is not converted.
