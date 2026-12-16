@@ -20,7 +20,7 @@ int main(){
     std::filesystem::create_directories(directory);const auto path=directory/"config.yaml";
     try{
         Config c;c.changer="synthetic-changer";c.drives={{"synthetic-drive",256,true},{"synthetic-drive-2",257,true}};
-        c.barcode_filter="!(CLN*)*";c.url="https://example.invalid/cm";c.user="synthetic";
+        c.barcode_filter="!(CLN*)*";c.url="https://example.invalid/cm";c.user="synthetic";c.unassigned_url="https://EXAMPLE.invalid:443/api/v1/tapes/unassigned";
         const auto plan=describe_plan(c);std::string text;for(const auto& line:plan)text+=line+"\n";
         check(text.find("synthetic-changer")!=std::string::npos && text.find("synthetic-drive")!=std::string::npos && text.find("disabled (read-only)")!=std::string::npos,"Startup plan omitted devices or write policy");
         check(text.find(c.url)==std::string::npos && text.find("password")==std::string::npos,"Startup plan exposed endpoint or credential details");
@@ -30,7 +30,7 @@ int main(){
         check(!loaded.allow_full_load,"Full header loading must default to disallowed");
         c.allow_full_load=true;save_config(c,path);check(load_config(path).allow_full_load,"Full-load permission was not retained");c.allow_full_load=false;
         c.allow_startup_unload=true;save_config(c,path);check(load_config(path).allow_startup_unload,"Startup unload permission was not retained");
-        check(loaded.drives[1].element==257 && loaded.url==c.url,"YAML settings lost");
+        check(loaded.drives[1].element==257 && loaded.url==c.url && loaded.unassigned_url==c.unassigned_url,"YAML settings lost");
         check(std::filesystem::u8path(loaded.output_dir)==directory/"cm-reports","Relative output path not resolved from YAML");
         c.move_media=false;save_config(c,path);loaded=load_config(path);
         check(loaded.read_only && !loaded.move_media,"Disabling movement changed CM read-only mode");
@@ -42,6 +42,10 @@ int main(){
         c.drives.push_back(c.drives.front());rejects([&]{validate_config(c);});c.drives.pop_back();
         c.drives[1].element=256;rejects([&]{validate_config(c);});c.drives[1].element=257;
         c.timeout=0;rejects([&]{validate_config(c);});c.timeout=300;
+        auto only=c;only.url.clear();validate_config(only);
+        only.user.clear();rejects([&]{validate_config(only);});
+        auto mismatch=c;mismatch.unassigned_url="https://other.invalid/list";rejects([&]{validate_config(mismatch);});
+        mismatch.unassigned_url="https://example.invalid:8443/list";rejects([&]{validate_config(mismatch);});
         c.url="http://example.invalid";rejects([&]{validate_config(c);});
         {std::ofstream out(path);out<<"version: 1\ndrives:\n  - device: synthetic-drive\nhttp:\n  password: secret\n";}
         rejects([&]{load_config(path);});

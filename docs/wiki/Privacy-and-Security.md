@@ -8,13 +8,13 @@ These files are local files protected by normal Windows access controls; they ar
 
 ## Credentials and delivery
 
-The upload URL, user ID and password are stored in Windows Credential Manager under `GazillaByte.LTOSquiz.Upload.Connection`. They are not added to cartridge JSON. With a blank endpoint URL, no HTTP request is made.
+The upload and unassigned tape URLs, user ID and password are stored in Windows Credential Manager under `GazillaByte.LTOSquiz.Upload.Connection`. They are not added to cartridge JSON. With both URLs blank, no HTTP request is made.
 
 Configured uploads use HTTPS with certificate and hostname validation and HTTP Basic authentication. Redirects are not followed. An active callback DLL can also receive report data, independently of the URL setting.
 
 ## Downloads and DLLs
 
-Use the [official repository and releases](https://github.com/gazillabyte/lto-squiz/releases). Compare download checksums with `SHA256SUMS.txt`; checksums establish file consistency, not publisher identity or a code signature. The 1.0.3 MSIX is unsigned and needs appropriate signing before installation.
+Use the [official repository and releases](https://github.com/gazillabyte/lto-squiz/releases). Compare download checksums with `SHA256SUMS.txt`; checksums establish file consistency, not publisher identity or a code signature. Use the signed MSIX for installation and verify its separate `.sha256` file. The original unsigned package is for packaging workflows.
 
 Reader and callback DLLs execute native code with your Windows user's permissions. Use trusted modules. A separate worker provides fault containment, not a security sandbox.
 
@@ -25,4 +25,4 @@ Follow [SECURITY.md](https://github.com/gazillabyte/lto-squiz/blob/main/SECURITY
 
 ## CLI configuration and updates
 
-CLI YAML contains device paths, endpoint URL and user ID; protect it as operational configuration. Passwords are supplied through the named environment variable, never saved in YAML. Local reports/logs are not encrypted. Optional Squiz CM updates leave persistent scan metadata and require explicit permission; see [CM updates](Squiz-CM-Updates).
+CLI YAML contains device paths, endpoint URLs and user ID; protect it as operational configuration. Passwords are supplied through the named environment variable, never saved in YAML. When enabled, the unassigned tape table includes UUIDs and barcodes on standard output. Protect redirected output. Local reports/logs are not encrypted. Optional Squiz CM updates leave persistent scan metadata and require explicit permission; see [CM updates](Squiz-CM-Updates).

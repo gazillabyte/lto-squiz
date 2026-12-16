@@ -193,7 +193,8 @@ std::string summary(const Config& c){
     row("Log file","log_file",c.log_file.empty()?"'' (console only)":c.log_file);
     row("Timeout seconds","timeout",std::to_string(c.timeout));
     row("Continue after recovered errors","continue_on_error",boolean(c.continue_on_error));
-    row("HTTP URL","http.url",c.url.empty()?"'' (disabled)":c.url);
+    row("Unassigned tapes URL","http.unassigned_url",c.unassigned_url.empty()?"'' (disabled)":c.unassigned_url);
+    row("Upload URL","http.url",c.url.empty()?"'' (disabled)":c.url);
     row("HTTP user","http.user",c.user.empty()?"''":c.user);
     row("Password environment variable","http.password_env",c.password_env);
     row("CA bundle","http.ca_bundle",c.ca_bundle.empty()?"'' (system trust)":c.ca_bundle);
@@ -265,8 +266,17 @@ int configure_interactive(){
         c.continue_on_error=screen.confirm("Continue after recovered scan errors?","Proceed to the next tape after a read or upload failure only when the current tape has been safely returned. Movement errors always stop the run.",false,"continue_on_error");
         for(;;){c.url=screen.input("HTTPS upload URL","Leave blank to save JSON locally without HTTP upload.",c.url,"http.url");
             try{validate_upload_url(c.url);break;}catch(const std::exception& e){screen.message("Invalid endpoint",e.what());}}
-        if(!c.url.empty()){
-            c.user=screen.input("HTTP user ID","User ID for HTTP Basic authentication.",{},"http.user");
+        for(;;){
+            c.unassigned_url=screen.input("Unassigned tapes URL","Optional HTTPS URL to list tapes after scanning, normally ending in /api/v1/tapes/unassigned. Use the same host and port as uploads. Leave blank to skip.",c.unassigned_url,"http.unassigned_url");
+            try{validate_inventory_url(c.unassigned_url,c.url);break;}
+            catch(const std::exception& e){screen.message("Invalid endpoint",e.what());}
+        }
+        if(!c.url.empty() || !c.unassigned_url.empty()){
+            for(;;){
+                c.user=screen.input("HTTP user ID","Shared login for configured services.",c.user,"http.user");
+                if(c.unassigned_url.empty() || (!c.user.empty() && c.user.find(':')==std::string::npos))break;
+                screen.message("Invalid login","Enter a user ID without a colon.");
+            }
             for(;;){c.password_env=screen.input("HTTP password environment variable","Enter the variable name, not the password. Passwords are never stored in YAML.",c.password_env,"http.password_env");if(!c.password_env.empty())break;}
             c.ca_bundle=screen.input("CA certificate bundle","Leave blank for system trust.",{},"http.ca_bundle");
         }

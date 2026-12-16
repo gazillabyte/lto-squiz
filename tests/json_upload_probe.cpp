@@ -21,7 +21,18 @@ int main(int argc,char** argv){
     squiz::JsonUpload request{argv[1],"test-user","test-password",json,
         report["metadata"]["eventid"].get<std::string>(),"01020304.squiz",std::string(argv[2])=="-"?"":argv[2]};
     try{
+        if(std::string(argv[3])=="inventory"){
+            nlohmann::json output;
+            output["tapes"]=nlohmann::json::array();
+            try{
+                const auto tapes=squiz::fetch_unassigned({request.url,request.user,request.password,request.ca_bundle});
+                for(const auto& tape:tapes)output["tapes"].push_back({tape.uuid,tape.manufacturer,tape.manufacturedate,tape.barcode});
+                output["success"]=true;
+            }catch(const std::exception& e){output["success"]=false;output["error"]=e.what();}
+            std::cout<<output.dump()<<'\n';
+            return 0;
+        }
         const auto result=squiz::upload_json(request,[&]{return std::string(argv[3])=="cancel";});
-        std::cout<<nlohmann::json({{"status",result.status},{"error",result.error},{"success",result.successful()},{"accepted",result.accepted},{"outcome",result.outcome},{"message",result.message},{"notes",result.notes}}).dump()<<'\n';return 0;
+        std::cout<<nlohmann::json({{"log",squiz::upload_log_line(result,request.event_id)},{"status",result.status},{"error",result.error},{"success",result.successful()},{"accepted",result.accepted},{"outcome",result.outcome},{"message",result.message},{"notes",result.notes}}).dump()<<'\n';return 0;
     }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
 }

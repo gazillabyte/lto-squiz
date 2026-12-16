@@ -14,7 +14,9 @@ The desktop client reads cartridge memory using an RFID scanner. No tape drive i
 
 ## Automatic scanning and retries
 
-Polling defaults to five seconds. **Poll interval** in the tray menu offers 5, 10, 20 or 30 seconds and remembers your selection. The quick identity check does not perform a full memory read on every poll.
+If you connect a scanner after startup, right-click the tray icon and choose **Find scanner**. You can also use **Options > Find scanner** in the report window. This starts reader polling in a saved-report session. It waits for active work to finish, checks the reader DLLs again and preserves the last CMID. New cartridges are scanned automatically.
+
+Polling defaults to five seconds. **Options > Poll interval** in the tray menu offers 5, 10, 20 or 30 seconds and remembers your selection. The quick identity check does not perform a full memory read on every poll.
 
 The last attempted CMID is remembered for the running session. RF loss, moving/removing/replacing the same cartridge or a failed full read does not repeatedly scan, save, upload or notify. A different CMID starts a new scan. Choose **Check now** for a deliberate refresh or retry of the current cartridge; a busy scan queues one refresh.
 
@@ -32,10 +34,13 @@ The last attempted CMID is remembered for the running session. RF loss, moving/r
 
 | Command | Purpose |
 | --- | --- |
+| Find scanner | Search again for a connected scanner without restarting. |
 | Check now | Force a full read of the present cartridge. |
-| Connection settings... | Configure optional HTTPS delivery. |
-| Poll interval | Set 5, 10, 20 or 30 seconds. |
+| Options > Connection settings... | Configure optional HTTPS delivery. |
+| Options > Poll interval | Set 5, 10, 20 or 30 seconds. |
 | Options > Update Squiz CM user data | Explicitly enable/disable verified Squiz updates; default off. |
+| Unassigned tapes | View the startup list when a list URL is configured. |
+| Refresh tape list | Request the latest list for the current account. |
 | Open reports folder | Find saved `.squiz` files. |
 | Open discovery log | Read timestamped diagnostics. A read-failure balloon also opens this log when clicked. |
 | Close all windows | Close report windows while the background scanner continues. |

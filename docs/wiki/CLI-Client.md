@@ -76,6 +76,7 @@ drives:
   - device: /dev/tape/by-id/EXAMPLE-drive-sg
 http:
   url: ''
+  unassigned_url: ''
   user: ''
   password_env: LTO_SQUIZ_PASSWORD
   ca_bundle: ''
@@ -87,7 +88,7 @@ Library configurations add a changer path and `element` / `confirmed_mapping` fo
 
 Reports are `.squiz` files containing UTF-8 JSON. A verified CMID names `<CMID>.squiz`; otherwise each report uses `scan-<event UUID>.squiz`, preserving separate scans without using a library barcode as report identity.
 
-An empty `http.url` sends nothing. For HTTPS, set the endpoint, user, password environment-variable name and optional CA bundle. Provision the secret in your environment/service manager, never in YAML or command-line arguments. Reports save before HTTP POST; TLS checks are enabled, redirects and automatic retries are disabled. Reports contain agreed `metadata` and cartridge-derived fields only. Host paths, current drive serial/revision, changer/slot fields, external barcode fallbacks and drive-dependent vendor enrichment have been removed. Operational hardware information remains in logs.
+An empty `http.url` disables scan uploads. For HTTPS, set the endpoint, user, password environment-variable name and optional CA bundle. Provision the secret in your environment/service manager, never in YAML or command-line arguments. Reports save before HTTP POST; TLS checks are enabled, redirects and automatic retries are disabled. Reports contain agreed `metadata` and cartridge-derived fields only. Host paths, current drive serial/revision, changer/slot fields, external barcode fallbacks and drive-dependent vendor enrichment have been removed. Operational hardware information remains in logs.
 
 ## Use before or after tar
 
@@ -116,3 +117,19 @@ The helper displays each setting's YAML key and reviews all values before saving
 If an HTTPS receiver returns 422, check that its report validator supports the metadata/application layout in the [endpoint specification](https://github.com/gazillabyte/lto-squiz/blob/main/endpoint-license.md). A local `.squiz` report is retained even when delivery fails. `password_env` is the name of a variable containing the password, never the password itself.
 
 Endpoint replies are JSON acknowledgements: HTTP 2xx and `success: true` are both required. The CLI prints optional server `outcome`, `message` and `notes`. Missing/malformed acknowledgements and application-level rejection retain the report and fail delivery; see [uploads](Connection-Settings-and-Uploads).
+
+## Unassigned tapes after scanning
+
+Enter the full HTTPS list URL in the setup helper or set `http.unassigned_url` in the existing `http` section. For example, use `https://example.org/api/v1/tapes/unassigned` without a query string. Leave it blank to skip the lookup. It works with uploads disabled. Both services share `http.user`, `http.password_env` and `http.ca_bundle`. If both URLs are configured they must have the same HTTPS host and port.
+
+After all scans and uploads finish and the devices have been released, the CLI fetches the authenticated user's full unassigned inventory. This can include earlier uploads. The count and table go to standard output even without `--verbose`. Logs and diagnostics stay on standard error and in the optional log file. Missing values appear as `-`. An empty inventory prints only the zero count.
+
+```text
+Unassigned tapes: 2
+Tape UUID                             Manufacturer  Manufactured  Barcode
+------------------------------------  ------------  ------------  -------
+a500fbe9-57be-43ed-8662-9ed748d2e8bd  FUJIFILM      2024-03-15    EX0001L9
+cd041379-e88e-405e-8b53-f6a8a9206449  HP            2018-09-07    -
+```
+
+The lookup also runs after a scan or upload failure. Its result never replaces the scan exit code. If a page fails, the CLI warns and discards the incomplete list. Cancellation, setup mode and a blank list URL skip the query. Listing tapes does not assign them or modify cartridge memory.

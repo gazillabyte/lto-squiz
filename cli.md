@@ -74,6 +74,7 @@ transport_element: -1
 continue_on_error: false
 http:
   url: ''
+  unassigned_url: ''
   user: ''
   password_env: LTO_SQUIZ_PASSWORD
   ca_bundle: ''
@@ -114,7 +115,7 @@ The CLI shares `CmDecoder`, lowercase keys and UTF-8 serialization with the RFID
 
 Every client calls exactly `CmDecoder::create_json(const CmRead&, const ReportMetadata&)`. Reports contain agreed metadata and cartridge-derived fields only. Host device paths, current drive serial/revision, changer/slot addresses, barcode fallbacks and drive-dependent vendor naming have been removed. Verified CMIDs use `<CMID>.squiz`; without one, the filename is `scan-<event UUID>.squiz`, preserving separate reports without relying on an external library barcode. The common parser checks structural landmarks, independently of key order.
 
-An empty HTTP URL sends nothing. Otherwise the report is saved locally first and posted using the existing [HTTPS endpoint contract](endpoint-license.md). Set `http.user`, `http.password_env` and optional `http.ca_bundle` in YAML. Password values are never stored in YAML or accepted as command-line options; provision the named environment variable through your service or secret manager. TLS verification is enabled, redirects/retries are disabled, and HTTP 2xx indicates success.
+An empty upload URL disables POST. Otherwise the report is saved locally first and posted using the existing [HTTPS endpoint contract](endpoint-license.md). Set `http.user`, `http.password_env` and optional `http.ca_bundle` in YAML. Password values are never stored in YAML or accepted as command-line options; provision the named environment variable through your service or secret manager. TLS verification is enabled, redirects/retries are disabled, and successful uploads require HTTP 2xx with a valid JSON acknowledgement containing `success: true`.
 
 For a tar script, configure a stand-alone drive with `read_only: true`:
 
@@ -196,3 +197,19 @@ Reports saved by both Windows and Linux CLI builds use `.squiz` filenames. Their
 If an authorized unload returns `5/53/02` (medium removal prevented), Squiz logs the cause, sends PREVENT ALLOW MEDIUM REMOVAL with PREVENT=0 on the current connection and retries unload once. This works for both startup return and normal scan cleanup, including read-only CM mode. It does not clear other initiators’ locks or reservations. A failed unlock or still-blocked unload stops before any return robot move. Ordinary successful unloads do not change removal control.
 
 CM write verification identifies differing attribute IDs and descriptor/length/content offsets without dumping private payloads. The write may already have completed; it is never retried or rolled back automatically. Errors from loaded-tape processing are labelled separately from the initial MAM read.
+
+## Unassigned tapes after scanning
+
+Enter the full HTTPS list URL in the setup helper or set `http.unassigned_url` in the existing `http` section. For example, use `https://example.org/api/v1/tapes/unassigned` without a query string. Leave it blank to skip the lookup. It works with uploads disabled. Both services share `http.user`, `http.password_env` and `http.ca_bundle`. If both URLs are configured they must have the same HTTPS host and port.
+
+After all scans and uploads finish and the devices have been released, the CLI fetches the authenticated user's full unassigned inventory. This can include earlier uploads. The count and table go to standard output even without `--verbose`. Logs and diagnostics stay on standard error and in the optional log file. Missing values appear as `-`. An empty inventory prints only the zero count.
+
+```text
+Unassigned tapes: 2
+Tape UUID                             Manufacturer  Manufactured  Barcode
+------------------------------------  ------------  ------------  -------
+a500fbe9-57be-43ed-8662-9ed748d2e8bd  FUJIFILM      2024-03-15    EX0001L9
+cd041379-e88e-405e-8b53-f6a8a9206449  HP            2018-09-07    -
+```
+
+The lookup also runs after a scan or upload failure. Its result never replaces the scan exit code. If a page fails, the CLI warns and discards the incomplete list. Cancellation, setup mode and a blank list URL skip the query. Listing tapes does not assign them or modify cartridge memory.

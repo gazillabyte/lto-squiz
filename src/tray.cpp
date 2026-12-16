@@ -2,7 +2,7 @@
 /**
  * @file src/tray.cpp
  * @brief Run the Windows tray scan, progress, delivery and consent workflow.
- * @details Coordinates asynchronous readers, tabbed results, callbacks and scan notifications. The CM update menu defaults off and persists to the registry; new records prompt on the UI thread, then libsquiz plans a checked update and the DLL verifies raw programming. Errors disable further automatic CM updates, while normal read-only polling remains independent.
+ * @details Coordinates asynchronous readers, tabbed results, callbacks and scan notifications. The CM update menu defaults off and persists to the registry; new records prompt on the UI thread, then libsquiz plans a checked update and the DLL verifies raw programming. Uncertain writes disable further automatic CM updates, while normal read-only polling remains independent.
  *
  * Implementation keeps platform/transport side effects within this layer and propagates operation failures to its caller.
  */
@@ -41,7 +41,9 @@ constexpr UINT scan_command = 4;
 constexpr UINT folder_command = 5;
 constexpr UINT close_windows_command = 6;
 constexpr UINT about_command = 7;
+constexpr UINT inventory_command=9,refresh_inventory_command=10;
 constexpr UINT cm_updates_command = 8;
+constexpr UINT cm_update_warning_message = WM_APP + 16;
 constexpr UINT cm_registration_message = WM_APP + 12;
 constexpr UINT cm_update_verified_message = WM_APP + 13;
 constexpr UINT start_reader_session_message = WM_APP + 14;
@@ -74,7 +76,9 @@ int poll_seconds = 5;
 squiz::Discovery selected_reader;
 squiz::ChipTracker chip_tracker;
 std::future<squiz::Discovery> scan;
-bool scan_forced = false;
+enum class ScanRequest { poll, refresh, rediscover };
+ScanRequest active_request=ScanRequest::poll;
+bool discovery_pending=false;
 bool manual_scan_pending = false;
 struct ScanCompletion { squiz::Delivery delivery; std::wstring summary; bool callback_failed{}; std::wstring detail; };
 squiz::CallbackDispatcher* scan_callbacks{};
@@ -108,6 +112,62 @@ void collect_scan_events() {
 }
 
 void trace(const std::wstring& line) { if (app_log) app_log->write(line); }
+// Session-only inventory. A connection change invalidates any outstanding result.
+using TapeList=std::vector<squiz::UnassignedTape>;
+std::future<TapeList> inventory_job;
+TapeList inventory;
+bool inventory_configured=false,inventory_failed=false,inventory_pending=false;
+std::atomic_bool cancel_inventory{false};
+void request_inventory(){
+    inventory.clear();
+    inventory_failed=false;
+    inventory_pending=true;
+    cancel_inventory=true;
+}
+void collect_inventory(){
+    using namespace std::chrono_literals;
+    if(inventory_job.valid()){
+        if(inventory_job.wait_for(0ms)!=std::future_status::ready)return;
+        try{
+            auto result=inventory_job.get();
+            if(!inventory_pending){
+                inventory=std::move(result);
+                trace(L"Unassigned tapes: "+std::to_wstring(inventory.size()));
+            }
+        }catch(const std::exception& e){
+            if(!inventory_pending){
+                inventory_failed=true;
+                trace(L"Unassigned tape lookup failed: "+squiz::wide(e.what()));
+            }
+        }
+    }
+    if(!inventory_pending || closing.load())return;
+    inventory_pending=false;
+    cancel_inventory=false;
+    try{
+        inventory_configured=!squiz::load_settings(false).inventory_url.empty();
+        if(!inventory_configured)return;
+        inventory_job=std::async(std::launch::async,[]{
+            auto settings=squiz::load_settings();
+            struct Clear {squiz::Settings& settings; squiz::InventoryRequest request;
+                ~Clear(){
+                    SecureZeroMemory(settings.password.data(),settings.password.size()*sizeof(wchar_t));
+                    SecureZeroMemory(request.password.data(),request.password.size());
+                }
+            } guard{settings,{}};
+            auto& request=guard.request;
+            request.url=squiz::utf8(settings.inventory_url);
+            squiz::validate_inventory_url(request.url,squiz::utf8(settings.endpoint));
+            request.user=squiz::utf8(settings.user_id);
+            request.password=squiz::utf8(settings.password);
+            return squiz::fetch_unassigned(request,[]{return closing.load() || cancel_inventory.load();},
+                [](long status){trace(L"Unassigned tapes HTTP status "+std::to_wstring(status));});
+        });
+    }catch(const std::exception& e){
+        inventory_failed=true;
+        trace(L"Cannot start unassigned tape lookup: "+squiz::wide(e.what()));
+    }
+}
 void toggle_cm_updates(HWND window) {
     try{const bool enabled=!cm_updates_enabled.load();squiz::save_cm_updates_enabled(enabled);cm_updates_enabled.store(enabled);
         trace(enabled?L"User explicitly enabled Squiz CM updates.":L"User disabled Squiz CM updates.");}
@@ -138,12 +198,16 @@ void show_completion(HWND window, const std::wstring& text, bool failed = false)
     balloon_shown = false;
     show_result();
 }
-void start_scan(bool force_read = false) {
+void start_scan(ScanRequest request=ScanRequest::poll) {
     if (scan.valid() || !deliveries.empty() || closing.load()) return;
-    scan_forced = force_read;
-    const auto reader = selected_reader;
-    scan = std::async(std::launch::async, [reader] {
-        trace(L"Polling for cartridge presence and chip identity.");
+    active_request=request;
+    // Release the previous worker off the UI thread before probing the same device again.
+    auto reader=request==ScanRequest::rediscover?std::move(selected_reader):selected_reader;
+    scan = std::async(std::launch::async, [reader=std::move(reader),request]() mutable {
+        if(request==ScanRequest::rediscover){
+            trace(L"Searching for scanners again using all reader DLLs.");
+            reader={};
+        }else trace(L"Polling for cartridge presence and chip identity.");
         if (reader.reader_worker)
             return squiz::poll_reader(reader, trace);
         const auto directory = squiz::reader_directory(squiz::executable_directory());
@@ -164,17 +228,27 @@ void start_reader_session(HWND window,bool discover=true){
     owned_callbacks=std::make_unique<squiz::CallbackDispatcher>(squiz::executable_directory()/L"lto-squiz-callback.dll",&closing,trace);
     scan_callbacks=owned_callbacks.get();reader_session_started=true;
     SetTimer(window,poll_timer,poll_seconds*1000,nullptr);
+    request_inventory();
     if(discover)start_scan();
+}
+void request_discovery(HWND window) {
+    if(closing.load() || discovery_pending || active_request==ScanRequest::rediscover)return;
+    start_reader_session(window,false);
+    discovery_pending=true;
+    delivery_message.clear();
+    trace(L"Scanner search queued.");
 }
 void collect_work(HWND window) {
     using namespace std::chrono_literals;
     collect_scan_events();
     if (scan.valid() && scan.wait_for(0ms) == std::future_status::ready) {
-        const bool forced = scan_forced;
-        scan_forced = false;
+        const bool forced=active_request==ScanRequest::refresh;
+        const bool rediscover=active_request==ScanRequest::rediscover;
+        active_request=ScanRequest::poll;
         try {
             auto result = scan.get();
             const bool changed = chip_tracker.changed(result,forced);
+            const bool connected=selected_reader.reader.empty() && !result.reader.empty();
             const bool was_initial = initial_scan;
             initial_scan = false;
             selected_reader = std::move(result);
@@ -194,21 +268,20 @@ void collect_work(HWND window) {
                 auto work = std::async(std::launch::async, [target,id,sequence,window] {
                     const auto memory = squiz::read_raw_memory(target, trace);
                     post_scan_event(id,sequence,squiz::ScanStage::decoding);
-                    auto report = squiz::create_report(target,memory);
                     std::wstring cm_update_status;
-                    if(cm_updates_enabled.load() && !closing.load()){
-                        try{
+                    bool confirm_update=false;
+                    auto prepared=squiz::prepare_desktop_scan(target,memory,cm_updates_enabled.load() && !closing.load(),
+                        [&](const squiz::Report& report,bool& started) -> std::vector<uint8_t> {
                             const auto existing=squiz::raw_squiz_payload(memory);
                             const bool empty=existing.empty() || std::all_of(existing.begin(),existing.end(),[](uint8_t b){return b==0;});
                             squiz::ApplicationUpdate update;
-                            bool confirm_update=false;
                             auto body=nlohmann::ordered_json::parse(report.json);
                             if(empty){
                                 RegistrationPrompt prompt;
                                 if(body.contains("barcode"))prompt.barcode=body["barcode"].value("value",std::string{});
                                 if(prompt.barcode.size()>10)prompt.barcode.clear();
                                 SendMessageW(window,cm_registration_message,0,reinterpret_cast<LPARAM>(&prompt));
-                                if(prompt.result){update.barcode=*prompt.result;confirm_update=true;}
+                                if(prompt.result)update.barcode=*prompt.result;
                                 else cm_update_status=L"CM update skipped.";
                             }
                             if((!empty || update.barcode) && cm_updates_enabled.load() && !closing.load()){
@@ -216,30 +289,35 @@ void collect_work(HWND window) {
                                 const auto now=std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
                                 if(now<=0)throw std::runtime_error("A valid UTC time is required for CM updates");
                                 update.last_scan_timestamp=static_cast<uint64_t>(now);
-                                const auto plan=squiz::plan_raw_application_update(memory,update);
+                                auto plan=squiz::plan_raw_application_update(memory,update);
                                 // Preserve the before-image locally before the first programming command.
                                 const auto backup=squiz::data_directory()/L"cm-backups"/squiz::wide(report.event_id);
                                 std::filesystem::create_directories(backup);
                                 std::ofstream out(backup/L"before.bin",std::ios::binary|std::ios::trunc);
                                 out.write(reinterpret_cast<const char*>(memory.data()),static_cast<std::streamsize>(memory.size()));out.close();
                                 if(!out)throw std::runtime_error("Cannot save the CM pre-write backup");
-                                if(!cm_updates_enabled.load() || closing.load())throw std::runtime_error("CM update disabled before programming");
+                                if(!cm_updates_enabled.load() || closing.load())return {};
+                                started=true;
                                 squiz::write_raw_memory(target,plan.before,plan.after,plan.blocks,true,trace);
-                                squiz::ReportMetadata metadata;metadata.scanner=squiz::utf8(target.reader);metadata.schema_version="1.0";
-                                metadata.software_version=body.at("metadata").value("softwareversion",std::string{});
-                                metadata.transport=squiz::ScanTransport::Rfid;metadata.read_status=squiz::ReadStatus::Complete;
-                                metadata.cm_updated=squiz::TruthValue::True;metadata.leader_loaded=squiz::TruthValue::Inapplicable;
-                                report.json=squiz::CmDecoder{}.create_json(squiz::CmRead{plan.after,report.json},metadata);
-                                cm_update_status=L"Squiz CM update verified.";
-                                if(confirm_update && !closing.load())PostMessageW(window,cm_update_verified_message,0,0);
+                                confirm_update=empty;
+                                return std::move(plan.after);
                             }
-                        }catch(...){
-                            // No automatic programming retry after an uncertain result.
+                            return {};
+                        });
+                    const auto& report=prepared.report;
+                    if(!prepared.update_error.empty()){
+                        if(prepared.write_uncertain){
+                            // Do not retry programming after an uncertain write.
                             cm_updates_enabled.store(false);
-                            try{squiz::save_cm_updates_enabled(false);}catch(...){}
-                            trace(L"CM update failed; further automatic CM updates disabled. Inspect the cartridge and log before enabling again.");
-                            throw;
+                            try{squiz::save_cm_updates_enabled(false);}catch(...){trace(L"Could not persist disabled CM updates.");}
                         }
+                        const UINT warning=prepared.write_uncertain?IDS_CM_UPDATE_UNCERTAIN:IDS_CM_UPDATE_SKIPPED;
+                        cm_update_status=scan_text(warning);
+                        trace(cm_update_status+L" "+squiz::wide(prepared.update_error));
+                        if(!closing.load())PostMessageW(window,cm_update_warning_message,warning,0);
+                    }else if(confirm_update && !closing.load()){
+                        cm_update_status=L"Squiz CM update verified.";
+                        PostMessageW(window,cm_update_verified_message,0,0);
                     }
                     squiz::Settings settings;
                     bool settings_failed = false;
@@ -256,7 +334,7 @@ void collect_work(HWND window) {
                                 if (percent==last_percent) return;
                                 last_percent=percent;
                                 post_scan_event(id,sequence,percent==100?squiz::ScanStage::waiting_for_server:squiz::ScanStage::uploading,percent==100?-1:percent);
-                            });
+                            },trace);
                         },[&] {
                             saved = true;
                             post_scan_event(id,sequence,squiz::ScanStage::saving,-1,{},report.json);
@@ -280,6 +358,7 @@ void collect_work(HWND window) {
                     const auto summary=squiz::scan_notification(report,completion_message)+L"\nJSON saved locally."+(cm_update_status.empty()?L"":L"\n"+cm_update_status);
                     if (dll.called && !dll.success) trace(L"DLL scan callback failed; saved JSON and HTTP result retained.");
                     std::wstring detail=delivered.message;
+                    if(!prepared.update_error.empty())detail+=L"\n"+cm_update_status;
                     if (dll.called) {
                         const auto reply=scan_text(dll.success?IDS_SCAN_CALLBACK_OK:IDS_SCAN_CALLBACK_FAILED)+(dll.message.empty()?L"":L" "+squiz::wide(dll.message));
                         auto label=scan_text(IDS_SCAN_CALLBACK_STATUS);
@@ -304,7 +383,10 @@ void collect_work(HWND window) {
             }
             // A detected chip gets a completion balloon after its full read,
             // rather than announcing success during the identity probe.
-            if (was_initial && !changed && !forced) {
+            if (rediscover) {
+                trace(message);
+                show_completion(window,message,selected_reader.reader.empty() || selected_reader.cm_status==squiz::CmStatus::error);
+            } else if ((was_initial || connected) && !changed && !forced) {
                 notified = false;
                 balloon_shown = false;
                 pending_balloon_opens_log = selected_reader.cm_status==squiz::CmStatus::error;
@@ -316,6 +398,7 @@ void collect_work(HWND window) {
             trace(L"Cartridge scan/report failed: " + squiz::wide(error.what()));
             selected_reader.cm_status = squiz::CmStatus::error;
             cm_message = L"CM detection failed. See discovery log.";
+            if (rediscover) show_completion(window,cm_message,true);
             if (forced) show_completion(window,L"Manual scan failed. See discovery log.\nExisting JSON retained.",true);
         }
     }
@@ -324,7 +407,7 @@ void collect_work(HWND window) {
         try {
             const auto completed = it->work.get();
             delivery_message = completed.delivery.message;
-            trace(delivery_message);
+            trace(delivery_message.substr(0,delivery_message.find(L'\n')));
             if (!closing.load()) {
                 // Drain saved-report events before the terminal state; a window
                 // explicitly closed during processing must never be recreated.
@@ -343,10 +426,13 @@ void collect_work(HWND window) {
         }
         it = deliveries.erase(it);
     }
-    if (manual_scan_pending && !scan.valid() && deliveries.empty() && !closing.load()) {
+    if(discovery_pending && !scan.valid() && deliveries.empty() && !closing.load()){
+        discovery_pending=false;
+        start_scan(ScanRequest::rediscover);
+    }else if (manual_scan_pending && !scan.valid() && deliveries.empty() && !closing.load()) {
         manual_scan_pending = false;
         trace(L"Starting forced manual scan; unchanged chip identity will not suppress this read.");
-        start_scan(true);
+        start_scan(ScanRequest::refresh);
     }
 }
 
@@ -414,6 +500,9 @@ LRESULT CALLBACK window_proc(HWND window, UINT event, WPARAM wparam, LPARAM lpar
     }
     case squiz::query_cm_updates_message:
         return cm_updates_enabled.load()?1:0;
+    case cm_update_warning_message:
+        if(!closing.load())MessageBoxW(window,scan_text(static_cast<UINT>(wparam)).c_str(),scan_text(IDS_CM_UPDATED_TITLE).c_str(),MB_OK|MB_ICONWARNING);
+        return 0;
     case cm_update_verified_message:
         if(!closing.load())MessageBoxW(window,scan_text(IDS_CM_UPDATED_MESSAGE).c_str(),scan_text(IDS_CM_UPDATED_TITLE).c_str(),MB_OK|MB_ICONINFORMATION);
         return 0;
@@ -433,6 +522,9 @@ LRESULT CALLBACK window_proc(HWND window, UINT event, WPARAM wparam, LPARAM lpar
         squiz::close_all_json_windows();
         trace(L"Closed all JSON windows.");
         return 0;
+    case squiz::find_scanner_message:
+        request_discovery(window);
+        return 0;
     case squiz::check_now_message:
         start_reader_session(window,false);
         request_manual_scan();
@@ -442,8 +534,8 @@ LRESULT CALLBACK window_proc(HWND window, UINT event, WPARAM wparam, LPARAM lpar
         if (!SetTimer(window, notification_timer, 1000, nullptr)) show_result();
         return 0;
     case WM_TIMER:
-        if (wparam == poll_timer) { if (!manual_scan_pending) start_scan(); return 0; }
-        if (wparam == completion_timer) { collect_work(window); return 0; }
+        if (wparam == poll_timer) { if (!manual_scan_pending && !discovery_pending) start_scan(); return 0; }
+        if (wparam == completion_timer) { collect_inventory(); collect_work(window); return 0; }
         KillTimer(window, wparam);
         if (wparam == notification_timer) show_result();
         if (wparam == notification_watchdog && !balloon_shown)
@@ -475,28 +567,44 @@ LRESULT CALLBACK window_proc(HWND window, UINT event, WPARAM wparam, LPARAM lpar
             HMENU menu = CreatePopupMenu();
             AppendMenuW(menu, MF_STRING | MF_DISABLED, 0, reader_message.empty() ? L"Discovering readers..." : reader_message.c_str());
             if (!cm_message.empty()) AppendMenuW(menu, MF_STRING | MF_DISABLED, 0, cm_message.c_str());
-            if (!delivery_message.empty()) AppendMenuW(menu, MF_STRING | MF_DISABLED, 0, delivery_message.c_str());
+            if (!delivery_message.empty()) AppendMenuW(menu, MF_STRING | MF_DISABLED, 0, delivery_message.substr(0,delivery_message.find(L'\n')).c_str());
             AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-            AppendMenuW(menu, MF_STRING, settings_command, L"Connection settings...");
+            const bool finding=discovery_pending || active_request==ScanRequest::rediscover;
+            AppendMenuW(menu,MF_STRING|(finding?MF_GRAYED:0),ID_OPTIONS_FIND_SCANNER,
+                scan_text(finding?IDS_FINDING_SCANNER:IDS_FIND_SCANNER).c_str());
+            AppendMenuW(menu,MF_STRING|(manual_scan_pending?MF_GRAYED:0),scan_command,
+                scan_text(manual_scan_pending?IDS_TRAY_QUEUED:IDS_TRAY_CHECK).c_str());
+
+            AppendMenuW(menu,MF_SEPARATOR,0,nullptr);
+            if(inventory_configured){
+                const bool busy=inventory_job.valid() || inventory_pending;
+                const auto title=busy?scan_text(IDS_INVENTORY_LOADING):inventory_failed?scan_text(IDS_INVENTORY_ERROR):
+                    scan_text(IDS_INVENTORY_TITLE)+L" ("+std::to_wstring(inventory.size())+L")";
+                AppendMenuW(menu,MF_STRING|(inventory.empty()?MF_GRAYED:0),inventory_command,title.c_str());
+                AppendMenuW(menu,MF_STRING|(busy?MF_GRAYED:0),refresh_inventory_command,scan_text(IDS_INVENTORY_REFRESH).c_str());
+            }
+            AppendMenuW(menu,MF_STRING,folder_command,scan_text(IDS_TRAY_REPORTS).c_str());
+            AppendMenuW(menu,MF_STRING|(squiz::json_window_count()?0:MF_GRAYED),close_windows_command,scan_text(IDS_TRAY_CLOSE).c_str());
+
+            AppendMenuW(menu,MF_SEPARATOR,0,nullptr);
             HMENU options=CreatePopupMenu();
+            AppendMenuW(options,MF_STRING,settings_command,scan_text(IDS_TRAY_SETTINGS).c_str());
+            HMENU intervals=CreatePopupMenu();
+            for(auto seconds:{5,10,20,30}){
+                const auto label=std::to_wstring(seconds)+L" "+scan_text(IDS_TRAY_SECONDS);
+                AppendMenuW(intervals,MF_STRING,poll_command_base+seconds,label.c_str());
+            }
+            CheckMenuRadioItem(intervals,poll_command_base+5,poll_command_base+30,poll_command_base+poll_seconds,MF_BYCOMMAND);
+            AppendMenuW(options,MF_POPUP,reinterpret_cast<UINT_PTR>(intervals),scan_text(IDS_TRAY_INTERVAL).c_str());
+            AppendMenuW(options,MF_SEPARATOR,0,nullptr);
             AppendMenuW(options,MF_STRING|(cm_updates_enabled.load()?MF_CHECKED:MF_UNCHECKED),cm_updates_command,scan_text(IDS_CM_UPDATE_MENU).c_str());
             AppendMenuW(menu,MF_POPUP,reinterpret_cast<UINT_PTR>(options),scan_text(IDS_OPTIONS_MENU).c_str());
-            HMENU intervals = CreatePopupMenu();
-            for (auto seconds : {5,10,20,30}) {
-                const auto label = std::to_wstring(seconds) + L" seconds";
-                AppendMenuW(intervals, MF_STRING, poll_command_base + seconds, label.c_str());
-            }
-            CheckMenuRadioItem(intervals, poll_command_base+5, poll_command_base+30, poll_command_base+poll_seconds, MF_BYCOMMAND);
-            AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(intervals), L"Poll interval");
-            AppendMenuW(menu, MF_STRING | (manual_scan_pending ? MF_GRAYED : 0), scan_command,
-                manual_scan_pending ? L"Check now (queued)" : L"Check now");
-            AppendMenuW(menu, MF_STRING, folder_command, L"Open reports folder");
-            AppendMenuW(menu, MF_STRING, open_log_command, L"Open discovery log");
-            AppendMenuW(menu, MF_STRING | (squiz::json_window_count() ? 0 : MF_GRAYED), close_windows_command, L"Close all windows");
-            HMENU help = CreatePopupMenu();
-            AppendMenuW(help, MF_STRING, about_command, L"About...");
-            AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(help), L"Help");
-            AppendMenuW(menu, MF_STRING, exit_command, L"Exit LTO Squiz");
+            AppendMenuW(menu,MF_STRING,open_log_command,scan_text(IDS_TRAY_LOG).c_str());
+            HMENU help=CreatePopupMenu();
+            AppendMenuW(help,MF_STRING,about_command,scan_text(IDS_TRAY_ABOUT).c_str());
+            AppendMenuW(menu,MF_POPUP,reinterpret_cast<UINT_PTR>(help),scan_text(IDS_TRAY_HELP).c_str());
+            AppendMenuW(menu,MF_SEPARATOR,0,nullptr);
+            AppendMenuW(menu,MF_STRING,exit_command,scan_text(IDS_TRAY_EXIT).c_str());
             SetForegroundWindow(window);
             const auto selected = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON,
                 point.x, point.y, 0, window, nullptr);
@@ -505,8 +613,15 @@ LRESULT CALLBACK window_proc(HWND window, UINT event, WPARAM wparam, LPARAM lpar
             if (selected == exit_command) DestroyWindow(window);
             if (selected == open_log_command) open_discovery_log(window);
             if (selected == about_command) squiz::show_about_dialog(window, app_instance);
-            if (selected == settings_command) squiz::show_connection_settings(window, app_instance);
+            if(selected==settings_command && squiz::show_connection_settings(window,app_instance) && reader_session_started)
+                request_inventory();
+            if(selected==refresh_inventory_command)request_inventory();
+            if(selected==inventory_command && !inventory.empty()){
+                const auto snapshot=inventory;
+                squiz::show_inventory(window,app_instance,snapshot);
+            }
             if(selected==cm_updates_command)toggle_cm_updates(window);
+            if (selected == ID_OPTIONS_FIND_SCANNER) request_discovery(window);
             if (selected == scan_command) { start_reader_session(window,false);request_manual_scan(); }
             if (selected == close_windows_command) { squiz::close_all_json_windows(); trace(L"Closed all JSON windows."); }
             if (selected == folder_command) {
@@ -571,7 +686,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR arguments, int) {
     squiz::Log log;
     app_log = &log;
     log_path = log.path().wstring();
-    log.write(paths.empty()?L"LTO Squiz 1.0.3 launch; starting discovery.":L"LTO Squiz 1.0.3 launch; opening saved reports without scanning or delivery.");
+    log.write(paths.empty()?L"LTO Squiz 1.0.4 launch; starting discovery.":L"LTO Squiz 1.0.4 launch; opening saved reports without scanning or delivery.");
     try{
         UINT32 length{};
         if(GetCurrentPackageFullName(&length,nullptr)==APPMODEL_ERROR_NO_PACKAGE)
@@ -619,6 +734,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR arguments, int) {
     }
     closing = true;
     trace(L"Waiting for cancelled reader work and pending delivery cleanup.");
+    if(inventory_job.valid())inventory_job.wait();
     if (scan.valid()) { try { scan.get(); } catch (...) {} }
     for (auto& pending : deliveries) { try { pending.work.get(); } catch (...) {} }
     selected_reader = {};

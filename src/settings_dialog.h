@@ -9,9 +9,11 @@
 #pragma once
 #include <windows.h>
 #include <optional>
+#include "json_upload.h"
 #include <string>
 namespace squiz {
 bool initialize_dialog_support(HINSTANCE instance);
 std::optional<std::string> show_cm_registration(HWND,HINSTANCE,const std::string& barcode);
-void show_connection_settings(HWND owner, HINSTANCE instance);
+void show_inventory(HWND,HINSTANCE,const std::vector<UnassignedTape>&);
+bool show_connection_settings(HWND owner, HINSTANCE instance);
 }

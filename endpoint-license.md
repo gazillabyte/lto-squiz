@@ -1,14 +1,16 @@
 # LTO Squiz endpoint specification and license
 
-**Current contract: LTO Squiz 1.0.3; report schema label `1.0`.** Copyright (c) 2026 GazillaByte. This specification is licensed under the repository's [MIT license](LICENSE).
+**Current contract: LTO Squiz 1.0.4; report schema label `1.0`.** Copyright (c) 2026 GazillaByte. This specification is licensed under the repository's [MIT license](LICENSE).
 
 This document describes the current JSON request and JSON acknowledgement. The schema label remains `1.0`, but receivers written for the previous root-level envelope must migrate to the layout below. The [release notes](CHANGELOG.md) describe the changes.
+
+This specification covers [scan uploads](#request-and-authentication) and the proposed [unassigned tape list](#list-unassigned-tapes). The list is a separate, read-only API for selecting tapes before assignment.
 
 ## Request and authentication
 
 POST to the exact configured HTTPS URL using HTTP Basic authentication. TLS certificate and hostname checks are enabled; redirects and automatic retries are disabled. An empty URL makes no request. Save the `.squiz` report locally before attempting delivery; retain it when delivery fails.
 
-Desktop connection URL, user ID and password are stored together in Windows Credential Manager. CLI YAML names the password environment variable through `http.password_env`; that value is a variable name, never the password. Credentials are not part of the report or diagnostic logs. See [connection settings](docs/wiki/Connection-Settings-and-Uploads.md).
+Desktop upload and list URLs, user ID and password are stored together in Windows Credential Manager. CLI YAML names the password environment variable through `http.password_env`; that value is a variable name, never the password. Credentials are not part of the report or diagnostic logs. See [connection settings](docs/wiki/Connection-Settings-and-Uploads.md).
 
 | Header | Value |
 | --- | --- |
@@ -17,7 +19,7 @@ Desktop connection URL, user ID and password are stored together in Windows Cred
 | `Accept` | `application/json`. |
 | `Idempotency-Key` | Exactly `metadata.eventid` from this report. |
 | `X-File-Name` | `<CMID>.squiz` when verified; otherwise `scan-<event UUID>.squiz`. |
-| `User-Agent` | `LTO-Squiz/<software version>`, for example `LTO-Squiz/1.0.3`. |
+| `User-Agent` | `LTO-Squiz/<software version>`, for example `LTO-Squiz/1.0.4`. |
 
 The body is the UTF-8 JSON document itself, not multipart form data. The connection timeout is 10 seconds; the total request timeout is 30 seconds.
 
@@ -33,7 +35,7 @@ All examples in this document are synthetic. The following example shows the cur
     "scanner": "Example RFID reader",
     "schemaversion": "1.0",
     "creator": "LTO Squiz",
-    "softwareversion": "1.0.3",
+    "softwareversion": "1.0.4",
     "scantimestamp": 1577836800,
     "eventid": "00000000-0000-4000-8000-000000000001",
     "transport": "rfid",
@@ -109,7 +111,7 @@ A report is an object with a `metadata` object and a nonempty `tape` object. Key
 | `metadata.creator` | Creator string, normally `LTO Squiz`. |
 | `metadata.scanner` | Scanner/model description, or tape-drive manufacturer and model. |
 | `metadata.schemaversion` | Report schema label, currently `1.0`. |
-| `metadata.softwareversion` | Producing application version, `1.0.3` for this release. Omitted by library callers that do not supply it. |
+| `metadata.softwareversion` | Producing application version, `1.0.4` for this release. Omitted by library callers that do not supply it. |
 | `metadata.eventid` | UUID generated internally for this report event. Use this for request idempotency. |
 | `metadata.scantimestamp` | JSON integer: report creation time in UTC Unix epoch seconds. No milliseconds, ISO string or local timezone conversion. |
 | `metadata.transport` | `rfid`, `scsi` or `unknown`. This is the acquisition path, not the drive's SAS/FC/iSCSI connection type. |
@@ -223,6 +225,102 @@ The optional DLL callback remains independent and can return its own message. An
 A non-2xx HTTP status always fails, even if the body incorrectly says `success: true`. Conversely, a 2xx response with `success: false` fails. TLS, network and cancellation errors also fail. This version does not automatically retry uploads or replay historical files.
 
 Use `metadata.eventid` / `Idempotency-Key` to recognize duplicate submissions. An already accepted identical event should return 2xx with `success: true`, for example `outcome: duplicate`. Reusing an event ID with different content should return 409 with `success: false`. Do not deduplicate solely by timestamp, filename or barcode. A verified in-scan CM update preserves the event before the final saved/uploaded report; only the final version is delivered.
+
+## List unassigned tapes
+
+**Proposed API v1** · `GET /api/v1/tapes/unassigned`
+
+Use this collection to populate the tape selector for an authenticated user. A user can upload a batch before deciding which reseller or end-user entity should receive each tape. Listing tapes has no side effects. It neither assigns a tape nor writes to CM.
+
+Configure the full URL without query parameters using **Unassigned tapes URL** on the desktop or `http.unassigned_url` in CLI YAML. The desktop queries on startup and manual refresh. The CLI queries after the scan and upload phase. Both clients fetch the first page without parameters and follow `nextcursor` automatically. Each client limits the list to 1,000 pages of at most 1 MiB each and rejects incomplete results. A blank URL disables this lookup independently of uploads.
+
+### Which tapes appear
+
+1. On the first accepted upload of a new tape with no owner UUID, the server records the authenticated uploader, generates a stable tape UUID and leaves the entity assignment empty. The uploader and the eventual owner are separate database relationships.
+2. An absent `tape.app.squiz.owneruuid` on a readable report, including a tape without a Squiz record, represents no reported owner. The CM decoder omits the all-zero UUID. Treat a legacy all-zero UUID as absent. A malformed or unreadable registration requires validation before the tape becomes assignable. An owner UUID on the chip alone grants no access.
+3. Return one row per tape whose uploader is the authenticated user and which has no current reseller or end-user assignment. Enforce both conditions on the server on **every page**. Do not accept an uploader, account or owner selector from the client.
+4. A repeat scan of a matched tape keeps its UUID and uploader. A scan missing the owner field must never undo an assignment or transfer the record to another user. Do not merge tapes by barcode alone. Keep ambiguous matches out of the selector until resolved.
+5. An assigned tape leaves this collection even if the physical CM still has no owner UUID. The database is authoritative for assignments.
+
+### Request
+
+Use the same HTTPS origin and HTTP Basic credentials as the v1 upload service. For example, the sibling of `https://example.org/api/v1/uploads` is `https://example.org/api/v1/tapes/unassigned`. A custom upload URL does not imply support for this route. Never forward credentials to a redirect target.
+
+```http
+GET /api/v1/tapes/unassigned?limit=100 HTTP/1.1
+Host: example.org
+Authorization: Basic <base64-encoded-credentials>
+Accept: application/json
+```
+
+There is no request body. Both query parameters are optional.
+
+| Parameter | Meaning |
+| --- | --- |
+| `limit` | Integer from 1 to 500 inclusive. Default 100. |
+| `cursor` | Opaque server-issued continuation token. Omit on the first request. URL-encode the returned token on subsequent requests. |
+
+Sort by first accepted upload time ascending, then by tape UUID ascending to break ties. Use a cursor bound to this user, this collection and the last returned sort key. Reject invalid, expired or mismatched cursors without disclosing another user's data. A page is a live view. Skip tapes assigned since the previous page. Refresh from the first page to start a new selection.
+
+### Successful response
+
+Return HTTP 200 with `Content-Type: application/json`, UTF-8 JSON and `Cache-Control: private, no-store`. This synthetic example shows a complete list with two tapes.
+
+```json
+{
+  "success": true,
+  "tapes": [
+    {
+      "uuid": "a500fbe9-57be-43ed-8662-9ed748d2e8bd",
+      "manufacturer": "FUJIFILM",
+      "manufacturedate": "20240315",
+      "barcode": "EX0001L9"
+    },
+    {
+      "uuid": "cd041379-e88e-405e-8b53-f6a8a9206449",
+      "manufacturer": "HP",
+      "manufacturedate": "20180907"
+    }
+  ]
+}
+```
+
+| Field | Contract |
+| --- | --- |
+| `success` | Required boolean, true for a successful list. |
+| `tapes` | Required array. Return `{"success":true,"tapes":[]}` when the user has no unassigned tapes. |
+| `tapes[].uuid` | Required nonzero server-generated tape UUID in canonical lowercase text. Use it as the selection key across pages. CMID, scan event UUID and entity UUIDs have different meanings. |
+| `tapes[].manufacturer` | Manufacturer from `tape.manufacturer`, when known. |
+| `tapes[].manufacturedate` | Valid calendar date from `tape.manufacturedate` as eight digits `YYYYMMDD`. Preserve the date without a time zone. |
+| `tapes[].barcode` | One text value, preserving case and leading zeros. Prefer the validated `tape.app.squiz.barcode`, then `barcode.value` from CM. Omit when neither is available. |
+| `nextcursor` | Nonempty opaque string present only when another page is available. Omit on the last page. |
+
+Omit missing optional fields instead of sending empty strings, placeholders or null. Never drop an otherwise eligible tape just because descriptive fields are unavailable. Clients should ignore additional response fields. The 64 KiB acknowledgement limit applies to upload receipts only.
+
+For example, a page containing `"nextcursor": "cGFnZS0y"` continues with `GET /api/v1/tapes/unassigned?limit=100&cursor=cGFnZS0y`.
+
+### Errors and assignment handoff
+
+Use the same `success`, `outcome`, `message` and optional `notes` conventions as upload acknowledgements. Omit `tapes` and `nextcursor` on error. A failed request must never appear as an empty inventory.
+
+| HTTP status | Outcome | Client action |
+| --- | --- | --- |
+| 400 | `invalid_request` | Correct invalid limits or unsupported parameters. |
+| 400 | `invalid_cursor` | Restart at the first page. |
+| 401 | `unauthenticated` | Check credentials. Include a `WWW-Authenticate: Basic realm="LTO Squiz"` challenge. |
+| 403 | `forbidden` | The authenticated account lacks inventory access. |
+| 429 | `rate_limited` | Wait for the interval indicated by `Retry-After`. |
+| 503 | `unavailable` | Keep the current selection and offer a refresh. |
+
+```json
+{
+  "success": false,
+  "outcome": "invalid_cursor",
+  "message": "Refresh the tape list and try again."
+}
+```
+
+The client retains selected tape UUIDs across pages. A future assignment request will identify the selected tapes and a destination entity UUID. At assignment time the server must check that the user manages the destination reseller or end user, then atomically recheck the uploader and unassigned state of each selected tape before changing it. A stale selection must never overwrite another assignment. This GET grants no reservation or authority to assign.
 
 ## Migration from the previous body
 

@@ -42,6 +42,8 @@ int wmain(int argc,wchar_t** argv) {
         std::filesystem::create_directories(directory);
         const auto module=directory/L"lto-squiz-fixture.dll";
         ReaderWorkerOptions options; options.probe_timeout=800ms; options.read_timeout=800ms;
+        auto absent=discover_isolated(directory);
+        require(absent.reader.empty() && !absent.reader_worker,"Empty discovery retained a worker");
         for (int mode=0;mode<6;++mode) {
             std::filesystem::copy_file(argv[mode+1],module,std::filesystem::copy_options::overwrite_existing);
             const auto name=L"Local\\LTOSquiz.WorkerTest."+std::to_wstring(GetCurrentProcessId())+L"."+std::to_wstring(mode);

@@ -162,7 +162,9 @@ Settings load_settings(bool include_password) {
 void save_connection(const Settings& settings) {
     std::lock_guard<std::mutex> lock(settings_io);
     validate_endpoint(settings.endpoint);
-    if (!settings.endpoint.empty() && (settings.user_id.empty() || settings.password.empty() || settings.user_id.find(L':') != std::wstring::npos))
+    validate_endpoint(settings.inventory_url);
+    validate_inventory_url(utf8(settings.inventory_url),utf8(settings.endpoint));
+    if ((!settings.endpoint.empty() || !settings.inventory_url.empty()) && (settings.user_id.empty() || settings.password.empty() || settings.user_id.find(L':') != std::wstring::npos))
         throw std::runtime_error("Enter a user ID (without a colon) and password for the endpoint");
     if (settings.password.size() * sizeof(wchar_t) > CRED_MAX_CREDENTIAL_BLOB_SIZE || settings.user_id.size() > CRED_MAX_USERNAME_LENGTH)
         throw std::runtime_error("The user ID or password is too long");
@@ -179,6 +181,17 @@ void save_poll_interval(int seconds) {
     config["pollSeconds"] = seconds;
     atomic_write(data_directory()/L"settings.json", config.dump(2) + "\n");
 }
+static ReportMetadata desktop_metadata(const Discovery& reader, TruthValue updated) {
+    ReportMetadata metadata;
+    metadata.scanner=utf8(reader.reader);
+    metadata.schema_version="1.0";
+    metadata.software_version=LTO_SQUIZ_VERSION;
+    metadata.transport=ScanTransport::Rfid;
+    metadata.read_status=ReadStatus::Complete;
+    metadata.cm_updated=updated;
+    metadata.leader_loaded=TruthValue::Inapplicable;
+    return metadata;
+}
 Report create_report(const Discovery& result, const std::vector<uint8_t>& memory) {
     if (result.cm_status != CmStatus::detected || !result.cm_info) throw std::runtime_error("Structured CM identity is unavailable");
     Report report;
@@ -187,14 +200,36 @@ Report create_report(const Discovery& result, const std::vector<uint8_t>& memory
     const auto fields=CmDecoder{}.decode(memory);
     if(fields.at("tape").at("cm").at("chipid")!=report.chip_id || fields.at("tape").at("cm").at("type")!=result.cm_info->type)
         throw std::runtime_error("Raw CM header does not match detected chip identity");
-    ReportMetadata metadata;metadata.scanner=utf8(result.reader);metadata.schema_version="1.0";
-    metadata.software_version=LTO_SQUIZ_VERSION;metadata.transport=ScanTransport::Rfid;
-    metadata.read_status=ReadStatus::Complete;metadata.cm_updated=TruthValue::False;
-    metadata.leader_loaded=TruthValue::Inapplicable;
+    const auto metadata=desktop_metadata(result,TruthValue::False);
     const auto document=CmDecoder{}.parse_json(CmDecoder{}.create_json(CmRead{memory,{}},metadata));
     report.event_id=document.at("metadata").at("eventid").get<std::string>();
     report.json=document.dump(2)+"\n";
     return report;
+}
+DesktopScan prepare_desktop_scan(const Discovery& reader, const std::vector<uint8_t>& memory,
+                                 bool enabled, const DesktopUpdate& update) {
+    DesktopScan scan{create_report(reader,memory),{},false};
+    if (!enabled) return scan;
+    bool started=false;
+    const auto refresh=[&](const std::vector<uint8_t>& bytes, TruthValue state) {
+        const auto metadata=desktop_metadata(reader,state);
+        scan.report.json=CmDecoder{}.create_json(CmRead{bytes,scan.report.json},metadata);
+    };
+    try {
+        const auto verified=update(scan.report,started);
+        if (!verified.empty()) refresh(verified,TruthValue::True);
+    } catch (const std::exception& e) {
+        scan.update_error=*e.what()?e.what():"CM update failed";
+    } catch (...) {
+        scan.update_error="Unexpected CM update error";
+    }
+    if (!scan.update_error.empty() && started) {
+        scan.write_uncertain=true;
+        // Never publish planned bytes or claim that a failed verification ruled out a write.
+        try { refresh(memory,TruthValue::Unknown); }
+        catch (...) { scan.update_error+=" (could not refresh status; original report retained)"; }
+    }
+    return scan;
 }
 std::wstring scan_notification(const Report& report,const std::string& callback_message) {
     const auto body = Json::parse(report.json);
@@ -236,12 +271,13 @@ bool ChipTracker::changed(const Discovery& result, bool force_read) {
 HttpResponse send_report(const HttpRequest& request, const std::atomic_bool* cancelled) {
     return send_report_with_progress(request,cancelled,{});
 }
-HttpResponse send_report_with_progress(const HttpRequest& request, const std::atomic_bool* cancelled,const UploadProgress& progress) {
+HttpResponse send_report_with_progress(const HttpRequest& request, const std::atomic_bool* cancelled,const UploadProgress& progress,const DiagnosticSink& log) {
     validate_endpoint(request.settings.endpoint);
     JsonUpload upload{utf8(request.settings.endpoint),utf8(request.settings.user_id),utf8(request.settings.password),
         request.report.json,request.report.event_id,request.report.filename,{}};
     struct ClearPassword { std::string& value; ~ClearPassword(){SecureZeroMemory(value.data(),value.size());} } clear{upload.password};
     const auto response=upload_json(upload,[&]{return cancelled && cancelled->load();},progress);
+    if(log)log(wide(upload_log_line(response,upload.event_id)));
     return {response.status,wide(response.error),wide(upload_receipt_text(response)),response.accepted};
 }
 Delivery deliver_report(const Report& report, const Settings& settings, const std::filesystem::path& directory,

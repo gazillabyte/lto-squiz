@@ -70,6 +70,7 @@ transport_element: -1
 continue_on_error: false
 http:
   url: ''
+  unassigned_url: ''
   user: ''
   password_env: LTO_SQUIZ_PASSWORD
   ca_bundle: ''
@@ -136,7 +137,14 @@ has been safely returned. Uncertain movement always stops the scan.
 Local JSON directory (default cm-reports) and optional diagnostic log.
 .TP
 .B http
-Optional HTTPS URL, user ID, password environment-variable name and CA bundle.
+Optional HTTPS services share the user ID, password environment variable and CA bundle.
+Set http.unassigned_url to the full HTTPS list endpoint without a query string to
+fetch the authenticated user's unassigned tapes after scanning, uploading and releasing devices.
+The default is empty. If both URLs are set, use the same host and port.
+The CLI prints a count and a table of UUIDs, manufacturers, manufacture dates
+and barcodes to standard output at normal verbosity. An empty list prints only
+the count. A failed lookup warns without changing the scan exit code.
+Cancellation skips the lookup.
 An empty URL means no upload. TLS certificates are verified; passwords are
 never stored in YAML. Reports are saved before upload.
 .SH CM UPDATES

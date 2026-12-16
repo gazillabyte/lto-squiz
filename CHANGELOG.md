@@ -1,10 +1,18 @@
 # Changelog
 
+## 1.0.4 - 2026-12-16
 
+### Desktop
+- Keep the original report available for display, saving, HTTPS upload and callbacks when a CM update is unsupported or fails. Show a warning. Skip write checks entirely with updates off. If programming may have occurred, mark the result unknown and disable further automatic writes.
+- Use **Find scanner** from the tray or report window to rediscover readers without restarting. Announce newly connected readers and preserve duplicate-scan suppression. **Check now** still forces a tape read.
+- Group tray actions, put connection settings and polling under **Options**, and keep a single, visible connection editor with a taskbar entry.
+- Add an optional **Unassigned tapes URL** to Windows Credential Manager. Check it in the background on startup, browse tape details in a read-only grid and refresh from the tray. Saved-file viewing stays offline.
 
-
-
-
+### CLI and endpoint
+- Add `http.unassigned_url` to YAML, the setup questionnaire and final review. After scanning, uploading and releasing devices, print a table of unassigned tape UUIDs, manufacturers, manufacture dates and barcodes on stdout at normal verbosity. Preserve scan exit codes and skip the lookup on cancellation.
+- Document the authenticated, paginated GET endpoint and share its client between Windows desktop and Windows/Linux CLI. The list requires a compatible server and is disabled by default. Uploads and listing share a login and HTTPS origin. Neither the list nor the report format assigns ownership.
+- Log structured HTTP feedback, including acceptance, notes, errors and redirect diagnostics. Keep raw response bodies out of the logs.
+- Update the user guides, Linux man page and regression tests for scanner recovery, CM update failures, inventory, configuration and HTTPS handling.
 
 ## 1.0.3 - 2026-12-15
 
