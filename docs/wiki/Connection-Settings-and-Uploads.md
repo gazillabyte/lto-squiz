@@ -1,17 +1,23 @@
 # Connection settings and uploads
 
-Uploads are optional. Leave the URL blank to make no HTTP requests.
+Uploads and unassigned tape lookup are independent. Leave both URLs blank to stay offline.
 
 ## Configure an endpoint
 
-1. Right-click the tray icon and select **Connection settings...**.
-2. Edit the URL, user ID and password in the property grid.
-3. Enter the complete **HTTPS** endpoint URL and save the settings.
-4. Scan a cartridge, or choose **Check now** to submit a fresh read of the current cartridge.
+1. Right-click the tray icon and select **Options > Connection settings...**.
+2. Enter an **Upload URL**, an **Unassigned tapes URL**, or both.
+3. Enter the shared user ID and password after editing the URLs, then save. Both URLs must use HTTPS and, when used together, the same host and port.
+4. To test uploads, scan a cartridge, or choose **Check now** to submit a fresh read of the current cartridge.
 
-All three values are stored together in **Windows Credential Manager**, under `GazillaByte.LTOSquiz.Upload.Connection`. The local settings file holds preferences such as polling interval. Credentials are not included in cartridge reports.
+Both URLs and the login are stored together in **Windows Credential Manager**, under `GazillaByte.LTOSquiz.Upload.Connection`. The local settings file holds preferences such as polling interval. Credentials are not included in cartridge reports.
 
 Use an endpoint you control or trust. Updating credentials in this dialog changes what LTO Squiz uses; it does not change the account password on your server.
+
+## Unassigned tapes
+
+Use the full list address, for example `https://example.org/api/v1/tapes/unassigned`, without query parameters. Normal startup and saving connection settings in a running scanner session fetch the list in the background. This works with no scanner connected. Opening a saved report by itself stays offline.
+
+The tray menu shows **Unassigned tapes** and the total. Select it to browse barcode, manufacturer and manufacture date. Select a row to see the server UUID in the description. Use **Refresh tape list** after uploading a batch. A failed lookup is shown separately from a zero count and does not block scanning. The list is read-only and held in memory.
 
 ## What the server receives
 
@@ -39,3 +45,7 @@ Return JSON with a boolean `success`, optional `outcome` and `message` strings, 
 The desktop includes the server feedback in scan details/logs and a shortened completion notification; the CLI prints it. HTTP 2xx alone is insufficient: an empty or malformed receipt, wrong field types or `success: false` is a delivery failure. HTTP errors always fail even when a body says success. A status-only 204 cannot carry the required receipt. Local reports are retained on failure.
 
 Response bodies are limited to 64 KiB. Outcome is at most 128 UTF-8 bytes; message and each note are at most 2048 bytes, with at most 32 notes. Text is displayed as plain text with control characters replaced. See the [full response contract](https://github.com/gazillabyte/lto-squiz/blob/main/endpoint-license.md).
+
+### Response logging
+
+The desktop discovery log and CLI log record the scan event ID, HTTP status, acceptance decision and available response fields. A short `error` string can help diagnose a rejected response even if the acknowledgement is invalid. Redirects are logged and never followed. Use the final HTTPS upload URL. Review server feedback for sensitive data before sharing logs.

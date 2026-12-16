@@ -22,6 +22,37 @@ def main():
         def log_message(self, *_):
             pass
 
+        def do_GET(self):
+            requests.append((self.path, dict(self.headers), b""))
+            tape = {"uuid": "12345678-1234-4000-8000-123456789abc", "manufacturer": "Test", "manufacturedate": "20241101"}
+            data = {"success": True, "tapes": [tape]}
+            if self.path == "/list":
+                data["nextcursor"] = "next/+&="
+            elif self.path == "/list?cursor=next%2F%2B%26%3D":
+                tape.update(uuid="22345678-1234-4000-8000-123456789abc", barcode="0001")
+            elif self.path == "/empty":
+                data["tapes"] = []
+            elif self.path == "/invalid":
+                tape["uuid"] = "bad"
+            elif self.path == "/denied":
+                data["success"] = False
+            elif self.path == "/duplicate":
+                data["tapes"].append(tape)
+            elif self.path == "/redirect":
+                self.send_response(302)
+                self.send_header("Location", "/list")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            else:
+                data = {}
+            payload = json.dumps(data).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+
         def do_POST(self):
             body = self.rfile.read(int(self.headers["Content-Length"]))
             requests.append((self.path, dict(self.headers), body))
@@ -36,6 +67,8 @@ def main():
             if scenario == "badnotes": receipt["notes"] = [1]
             if scenario == "unknown": receipt["extension"] = {"ignored": True}
             if scenario == "control": receipt["message"] = "Safe\x1b[31m text\r\n"
+            if scenario == "diagnostic": receipt = {"error": "invalid_report", "private": "private-value"}
+            if scenario == "echo": receipt.update(message="test-user test-password", notes=["test-password"])
             payload = json.dumps(receipt).encode("utf-8")
             if scenario == "malformed": payload = b"<html>not JSON</html>"
             if scenario == "oversize": payload = b"x" * 65537
@@ -74,6 +107,54 @@ def main():
             return json.loads(result.stdout)
 
         try:
+            listing = run("list", mode="inventory")
+            assert listing["success"] and len(listing["tapes"]) == 2, listing
+            assert listing["tapes"][0][1:] == ["Test","20241101",""] and listing["tapes"][1][-1]=="0001"
+            assert len(requests)==2
+            for _, hdr, body in requests:
+                assert hdr["Authorization"] == "Basic "+base64.b64encode(b"test-user:test-password").decode()
+                assert "Idempotency-Key" not in hdr and not body
+            assert run("empty",mode="inventory")=={"success":True,"tapes":[]}
+            for path in ("invalid","denied","duplicate","redirect","missing"):
+                before=len(requests)
+                assert not run(path,mode="inventory")["success"] and len(requests)==before+1
+            if "SQUIZ_TEST_CLI" in env:
+                # A missing synthetic drive exercises post-scan lookup after cleanup
+                # and verifies that the original scan exit code survives the lookup.
+                config = Path(folder)/"test.yaml"
+                for route in ("list", "empty", "denied", ""):
+                    url = f"https://localhost:{server.server_port}/{route}" if route else ""
+                    config.write_text(f"""version: 1
+read_only: true
+move_media: false
+drives:
+  - device: nonexistent-test-drive
+http:
+  unassigned_url: '{url}'
+  user: test-user
+  password_env: TEST_LIST_SECRET
+  ca_bundle: '{cert.as_posix()}'
+""", encoding="utf-8")
+                    before = len(requests)
+                    result = subprocess.run([env["SQUIZ_TEST_CLI"], "-c", str(config)], cwd=folder,
+                                            env=dict(env, TEST_LIST_SECRET="test-password"),
+                                            capture_output=True, text=True, timeout=15)
+                    assert result.returncode == 1, result
+                    assert len(requests)-before == (2 if route=="list" else int(bool(route)))
+                    if route:
+                        assert result.stderr.index("[error]") < result.stderr.index("Unassigned tapes HTTP status")
+                    if route=="list":
+                        lines = result.stdout.splitlines()
+                        assert lines[0]=="Unassigned tapes: 2" and len(lines)==5, lines
+                        assert all(field in lines[1] for field in ("Tape UUID","Manufacturer","Manufactured","Barcode"))
+                        assert lines[3].endswith("  -") and lines[4].endswith("  0001")
+                        assert all("2024-11-01" in row and "Test" in row for row in lines[3:])
+                        assert lines[1].index("Barcode")==lines[4].index("0001",36)
+                    elif route=="empty":
+                        assert result.stdout.strip()=="Unassigned tapes: 0"
+                    else:
+                        assert not result.stdout
+                        assert ("lookup failed" in result.stderr)==bool(route)
             for status in (200, 204, 302, 401, 500):
                 before = len(requests)
                 result = run(status)
@@ -102,6 +183,13 @@ def main():
             for scenario in ("badflag", "badnotes", "malformed", "empty", "oversize"):
                 response = run("200/"+scenario)
                 assert not response["success"] and response["error"], response
+            diagnostic = run("422/diagnostic")
+            assert not diagnostic["success"] and "invalid_report" in diagnostic["log"] and "private-value" not in diagnostic["log"]
+            assert "not followed" in run(301)["log"]
+            assert "test-password" not in run("200/echo")["log"] and "test-user" not in run("200/echo")["log"]
+            logged = json.loads(accepted["log"].split("HTTP response ",1)[1])
+            assert logged["success"] and logged["accepted"] and logged["status"] == 200
+            assert logged["notes"] == accepted["notes"] and logged["message"] == accepted["message"]
             assert not run(204)["success"], "Missing JSON acknowledgement was accepted"
             clean = run("200/control")
             assert clean["success"] and "\x1b" not in clean["message"] and "\r" not in clean["message"]

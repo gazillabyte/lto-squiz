@@ -4,11 +4,11 @@
 
 LTO Squiz is an open-source toolkit for reading LTO cartridge memory. Use the Windows desktop client with an RFID reader, or the Windows/Linux CLI with stand-alone tape drives and libraries. Explore cartridge identity, usage and LTFS metadata, save `.squiz` reports and share the results with your own applications.
 
-Version **1.0.3** · Copyright (c) 2026 **GazillaByte** · [MIT license](LICENSE)
+Version **1.0.4** · Copyright (c) 2026 **GazillaByte** · [MIT license](LICENSE)
 
 [User guide / Wiki](https://github.com/gazillabyte/lto-squiz/wiki) · [Security policy](SECURITY.md)
 
-Version 1.0.3 gives every client one CM-to-JSON creator, groups application data under `tape.app`, adds structural report checks and local-time display, and improves library scanning and configuration. See the [complete release notes](CHANGELOG.md).
+Version 1.0.4 adds an optional unassigned tape list on desktop and CLI. The desktop can find a scanner after launch and keep a readable report when a cartridge cannot be updated. See the [complete release notes](CHANGELOG.md).
 
 ## Tape-drive and library CLI
 
@@ -71,7 +71,7 @@ Readers are discovered through DLLs in the `reader-dll` folder. The first matchi
 1. Download the portable ZIP from the [latest release](https://github.com/gazillabyte/lto-squiz/releases/latest) and extract the complete archive.
 2. Connect a supported reader and run `lto-squiz.exe`. Keep the worker EXE beside it and the reader DLLs in `reader-dll`.
 3. Place the cartridge's CM chip over the reader antenna. LTO Squiz runs in the Windows notification area and checks for a tape automatically.
-4. Use the tray menu to select the polling interval, run **Check now**, open Connection settings, or open the reports folder.
+4. Use **Find scanner** to detect a newly connected reader or **Check now** to rescan a tape. The tray **Options** menu contains connection settings, the polling interval and CM updates.
 
 The portable build requires Windows 10 version 2004 or later. The release also includes checksums and an **unsigned MSIX** for packaging/signing workflows; use the portable ZIP for the ready-to-run build.
 
@@ -91,7 +91,7 @@ Reader modules run in a separate worker process with bounded operations. In a po
 
 ### Send reports to an API
 
-Configure an HTTPS URL, user ID and password in Connection settings. Successful reads can POST the same JSON saved locally, using HTTP Basic authentication. All three connection values are stored in **Windows Credential Manager**. Leaving the URL blank keeps reports local.
+Configure an HTTPS URL, user ID and password in Connection settings. Successful reads can POST the same JSON saved locally, using HTTP Basic authentication. Set **Unassigned tapes URL** to check the authenticated account at startup, independently of uploads. Both URLs and the shared login are stored in **Windows Credential Manager**. The CLI queries `http.unassigned_url` after scanning and prints a table of the account's unassigned tapes. Leave both URLs blank to stay offline.
 
 The receiver returns JSON with `success`, optional `outcome`, `message` and `notes`; acceptance requires HTTP 2xx and `success: true`. The desktop displays endpoint feedback and the CLI prints it. See the [endpoint and JSON specification](endpoint-license.md) for both request and response contracts, field definitions and synthetic examples.
 
@@ -126,6 +126,7 @@ The [GitHub Actions workflow](.github/workflows/build.yml) builds Release x64, r
 - [Reader DLL framework](reader-dll-framework.md)
 - [CM decoding and supported layouts](decoder.md)
 - [Endpoint and JSON specification](endpoint-license.md)
+- [Proposed API for listing unassigned tapes](endpoint-license.md#list-unassigned-tapes)
 - [Callback DLL contract and lifecycle](callback.md)
 - [Development, UI and localization conventions](development.md)
 - [Release notes and hardware qualification status](CHANGELOG.md)

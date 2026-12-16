@@ -53,6 +53,10 @@ class Wizard:
             "Is it OK if we update": "read_only",
             "Continue after": "continue_on_error",
             "HTTPS upload URL": "http.url",
+            "Unassigned tapes URL": "http.unassigned_url",
+            "HTTP user ID": "http.user",
+            "HTTP password environment variable": "http.password_env",
+            "CA certificate bundle": "http.ca_bundle",
         }
         for prefix, key in keys.items():
             if title.startswith(prefix):
@@ -71,7 +75,7 @@ class Wizard:
                     "drives[0].element", "drives[0].confirmed_mapping", "cm_update.barcode",
                     "allow_full_load", "read_only", "move_media", "allow_startup_unload",
                     "barcode_filter", "output_dir", "log_file", "timeout", "continue_on_error",
-                    "http.url", "http.user", "http.password_env", "http.ca_bundle"):
+                    "http.url", "http.unassigned_url", "http.user", "http.password_env", "http.ca_bundle"):
             assert "[" + key + "]" in text, (key, text)
         assert "[read_only]: " in text and "Squiz CM writes" in text
 
@@ -98,6 +102,13 @@ with tempfile.TemporaryDirectory() as directory:
             wizard.answer("Is it OK if we update", b"\x1bOB\r" if update else b"\r")
             wizard.answer("Continue after recovered scan errors?")
             wizard.answer("HTTPS upload URL")
+            if update:
+                wizard.answer("Unassigned tapes URL", b"https://example.invalid/list\r")
+                wizard.answer("HTTP user ID", b"synthetic\r")
+                wizard.answer("HTTP password environment variable")
+                wizard.answer("CA certificate bundle")
+            else:
+                wizard.answer("Unassigned tapes URL")
             wizard.verify_review_keys()
             wizard.answer("Review configuration")
             filename = "update.yaml" if update else "readonly.yaml"
@@ -112,6 +123,8 @@ with tempfile.TemporaryDirectory() as directory:
             assert "!(CLN*)*" in content
             assert "element: 257" in content
             assert "cm_update:" not in content
+            assert "unassigned_url:" in content
+            assert ("https://example.invalid/list" in content) == update
         finally:
             wizard.close()
     wizard = Wizard(directory)
@@ -135,6 +148,7 @@ with tempfile.TemporaryDirectory() as directory:
         wizard.answer("Is it OK if we update")
         wizard.answer("Continue after recovered scan errors?")
         wizard.answer("HTTPS upload URL")
+        wizard.answer("Unassigned tapes URL")
         wizard.verify_review_keys()
         wizard.answer("Review configuration")
         wizard.answer("Where should the YAML", b"\x15multiple.yaml\r")

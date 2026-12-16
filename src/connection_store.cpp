@@ -28,9 +28,9 @@ void scrub_config(Config& config) {
     config.erase("endpoint"); config.erase("userId"); config.erase("password");
 }
 void store(const Settings& settings, const CredentialAccess& vault) {
-    if (settings.endpoint.empty()) { vault.erase(connection_target); return; }
+    if (settings.endpoint.empty() && settings.inventory_url.empty()) { vault.erase(connection_target); return; }
     auto value = Config{{"version",1},{"endpoint",utf8(settings.endpoint)},
-        {"userId",utf8(settings.user_id)},{"password",utf8(settings.password)}}.dump();
+        {"inventoryUrl",utf8(settings.inventory_url)},{"userId",utf8(settings.user_id)},{"password",utf8(settings.password)}}.dump();
     CredentialBytes bytes(value.begin(),value.end());
     SecureZeroMemory(value.data(),value.size());
     if (bytes.size() > CRED_MAX_CREDENTIAL_BLOB_SIZE) {
@@ -55,6 +55,7 @@ Settings load_connection_record(Config& config, const CredentialAccess& vault, c
         SecureZeroMemory(bytes->data(),bytes->size());
         if (record.value("version",0) != 1) throw std::runtime_error("Unsupported Windows connection credential version");
         settings.endpoint = wide(record.at("endpoint").get<std::string>());
+        settings.inventory_url = wide(record.value("inventoryUrl",std::string{}));
         settings.user_id = wide(record.at("userId").get<std::string>());
         if (include_password) settings.password = wide(record.at("password").get<std::string>());
     } else if (!old_target.empty()) {

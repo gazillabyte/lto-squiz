@@ -9,15 +9,16 @@ IDB_LTFS_BADGE BITMAP "LTFS-badge.bmp"
 #include "manufacturer_icons.inc"
 #undef MANUFACTURER_ICON
 
-IDD_CONNECTION DIALOGEX 0, 0, 280, 152
+IDD_CONNECTION DIALOGEX 0, 0, 280, 170
 STYLE DS_SETFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+EXSTYLE WS_EX_APPWINDOW | WS_EX_TOPMOST
 CAPTION "LTO Squiz - Connection settings"
 FONT 9, "Segoe UI"
 BEGIN
- CONTROL "", IDC_CONNECTION_GRID, "Static", SS_BLACKFRAME, 7, 7, 266, 92
- LTEXT "Leave the URL blank to save JSON locally. All connection values are stored in Windows Credential Manager.", IDC_CONNECTION_FOOTER, 7, 106, 266, 20
- DEFPUSHBUTTON "Save", IDOK, 167, 133, 50, 12
- PUSHBUTTON "Cancel", IDCANCEL, 223, 133, 50, 12
+ CONTROL "", IDC_CONNECTION_GRID, "Static", SS_BLACKFRAME, 7, 7, 266, 110
+ LTEXT "Leave either URL blank to disable that service. Both use the same Windows Credential Manager login.", IDC_CONNECTION_FOOTER, 7, 124, 266, 20
+ DEFPUSHBUTTON "Save", IDOK, 167, 151, 50, 12
+ PUSHBUTTON "Cancel", IDCANCEL, 223, 151, 50, 12
 END
 
 IDD_JSON_REPORT DIALOGEX 0, 0, 275, 280
@@ -33,8 +34,8 @@ BEGIN
 END
 
 1 VERSIONINFO
-FILEVERSION 1,0,3,0
-PRODUCTVERSION 1,0,3,0
+FILEVERSION 1,0,4,0
+PRODUCTVERSION 1,0,4,0
 FILETYPE VFT_APP
 BEGIN
  BLOCK "StringFileInfo"
@@ -43,16 +44,25 @@ BEGIN
   BEGIN
    VALUE "CompanyName", "GazillaByte\0"
    VALUE "FileDescription", "LTO Squiz RFID reader discovery\0"
-   VALUE "FileVersion", "1.0.3\0"
+   VALUE "FileVersion", "1.0.4\0"
    VALUE "LegalCopyright", "Copyright (c) 2026 GazillaByte\0"
    VALUE "ProductName", "LTO Squiz\0"
-   VALUE "ProductVersion", "1.0.3\0"
+   VALUE "ProductVersion", "1.0.4\0"
   END
  END
  BLOCK "VarFileInfo"
  BEGIN
   VALUE "Translation", 0x409, 1200
  END
+END
+
+IDD_INVENTORY DIALOGEX 0, 0, 330, 235
+STYLE DS_SETFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+EXSTYLE WS_EX_APPWINDOW
+CAPTION "LTO Squiz - Unassigned tapes"
+FONT 9, "Segoe UI"
+BEGIN
+ PUSHBUTTON "Close", IDCANCEL, 273, 216, 50, 12
 END
 
 IDD_ABOUT DIALOGEX 0, 0, 280, 146
@@ -73,7 +83,7 @@ BEGIN
  IDS_CLOSE "Close"
  IDS_SAVE "Save"
  IDS_CANCEL "Cancel"
- IDS_CONNECTION_FOOTER "Leave the URL blank to save JSON locally. All connection values are stored in Windows Credential Manager."
+ IDS_CONNECTION_FOOTER "Leave either URL blank to disable that service. Both use the same Windows Credential Manager login."
  IDS_DIALOG_INIT_ERROR "The connection dialog could not be initialized."
  IDS_SCAN_TITLE "LTO Squiz"
  IDS_SCAN_READING "Reading cartridge memory..."
@@ -95,13 +105,21 @@ BEGIN
  IDS_SCAN_CALLBACK_FAILED "Failed. See the log for details."
  IDS_CM_TITLE "LTO Squiz [%s]"
  IDS_ABOUT_TITLE "LTO Squiz - About"
+ IDS_INVENTORY_LABEL "Unassigned tapes URL"
+ IDS_INVENTORY_HELP "Full HTTPS address for the startup lookup, normally ending in /api/v1/tapes/unassigned. Use the same server as uploads."
+ IDS_INVENTORY_TITLE "Unassigned tapes"
+ IDS_INVENTORY_LOADING "Checking unassigned tapes..."
+ IDS_INVENTORY_ERROR "Tape list unavailable. See log."
+ IDS_INVENTORY_BARCODE "No barcode"
+ IDS_INVENTORY_REFRESH "Refresh tape list"
+ IDS_INVENTORY_UNKNOWN "Unknown manufacturer"
  IDS_CONNECTION_TITLE "LTO Squiz - Connection settings"
- IDS_ENDPOINT_LABEL "Endpoint URL"
+ IDS_ENDPOINT_LABEL "Upload URL"
  IDS_ENDPOINT_HELP "HTTPS URL receiving the cartridge JSON. Leave blank to save locally without uploading."
  IDS_USER_LABEL "User ID"
- IDS_USER_HELP "Upload account user ID. Stored with the URL and password in Windows Credential Manager."
+ IDS_USER_HELP "Account user ID for both services."
  IDS_PASSWORD_LABEL "Password"
- IDS_PASSWORD_HELP "Password for the upload endpoint. Stored with the URL and user ID in Windows Credential Manager."
+ IDS_PASSWORD_HELP "Shared password. Re-enter after changing either URL or the user ID."
  IDS_CONNECTION_LOAD_ERROR "Windows could not load the saved connection. Cancel to keep it unchanged, or enter new settings."
 
  IDS_FIELD_UNKNOWN "Additional data recorded in the scan report."
@@ -254,6 +272,7 @@ BEGIN
  END
  POPUP "&Options"
  BEGIN
+  MENUITEM "Find scanner", ID_OPTIONS_FIND_SCANNER
   MENUITEM "Update Squiz CM user data", ID_OPTIONS_CM_UPDATES
  END
  POPUP "&Help"
@@ -295,9 +314,24 @@ BEGIN
 END
 STRINGTABLE
 BEGIN
+ IDS_TRAY_CHECK "Check now"
+ IDS_TRAY_QUEUED "Check now (queued)"
+ IDS_TRAY_REPORTS "Open reports folder"
+ IDS_TRAY_CLOSE "Close all windows"
+ IDS_TRAY_SETTINGS "Connection settings..."
+ IDS_TRAY_SECONDS "seconds"
+ IDS_TRAY_INTERVAL "Poll interval"
+ IDS_TRAY_LOG "Open discovery log"
+ IDS_TRAY_HELP "Help"
+ IDS_TRAY_ABOUT "About..."
+ IDS_TRAY_EXIT "Exit LTO Squiz"
+ IDS_FIND_SCANNER "Find scanner"
+ IDS_FINDING_SCANNER "Finding scanner..."
  IDS_CM_UPDATE_MENU "Update Squiz CM user data"
  IDS_OPTIONS_MENU "&Options"
  IDS_SAVED_REPORT "Saved report opened. No reader scan or upload was started."
+ IDS_CM_UPDATE_SKIPPED "The CM could not be updated. No write was attempted. The scan will continue with the original data. See the log for details."
+ IDS_CM_UPDATE_UNCERTAIN "The CM update could not be verified. Further updates have been disabled. The scan will continue with the original data. Check the cartridge and log before enabling updates again."
  IDS_CM_UPDATED_TITLE "LTO Squiz - CM update"
  IDS_CM_UPDATED_MESSAGE "Squiz CM data was updated and verified."
  IDS_CM_REGISTRATION_TITLE "LTO Squiz - Initialize Squiz data"

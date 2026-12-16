@@ -42,6 +42,9 @@ void validate_config(const Config& c){
     if(c.password_env.empty())throw std::runtime_error("http.password_env must not be empty");
     scsi::barcode_matches("",c.barcode_filter);
     validate_upload_url(c.url);
+    validate_inventory_url(c.unassigned_url,c.url);
+    if(!c.unassigned_url.empty() && (c.user.empty() || c.user.find(':')!=std::string::npos))
+        throw std::runtime_error("Unassigned tapes require http.user without a colon");
 }
 std::vector<std::string> describe_plan(const Config& c){
     std::vector<std::string> lines;
@@ -54,6 +57,7 @@ std::vector<std::string> describe_plan(const Config& c){
     lines.push_back(std::string("Tape access: ")+(c.allow_full_load?"CM-only preferred; full-load fallback explicitly permitted (mount history may change)":"CM-only required; full header loading is not permitted"));
     if(!c.changer.empty())lines.push_back(std::string("Startup unload: ")+(c.allow_startup_unload?"permitted, to a verified free slot":"not permitted"));
     lines.push_back("JSON directory: "+c.output_dir);
+    lines.push_back(std::string("Unassigned tape lookup after scan: ")+(c.unassigned_url.empty()?"disabled":"enabled"));
     lines.push_back(std::string("HTTP upload: ")+(c.url.empty()?"disabled":"enabled"));
     lines.push_back(std::string("On scan error: ")+(c.continue_on_error?"continue only after safe cartridge return":"stop after safe cartridge return"));
     return lines;
@@ -76,8 +80,8 @@ Config load_config(const std::filesystem::path& path){
         field(entry,"device",d.device);field(entry,"element",d.element);field(entry,"confirmed_mapping",d.confirmed_mapping);c.drives.push_back(d);
     }
     if(root["http"]){
-        const auto http=root["http"];keys(http,{"url","user","password_env","ca_bundle"},"http");
-        field(http,"url",c.url);field(http,"user",c.user);field(http,"password_env",c.password_env);field(http,"ca_bundle",c.ca_bundle);
+        const auto http=root["http"];keys(http,{"url","unassigned_url","user","password_env","ca_bundle"},"http");
+        field(http,"url",c.url);field(http,"unassigned_url",c.unassigned_url);field(http,"user",c.user);field(http,"password_env",c.password_env);field(http,"ca_bundle",c.ca_bundle);
     }
     if(root["cm_update"]){keys(root["cm_update"],{"barcode"},"CM update");
         if(c.changer.empty() && root["cm_update"]["barcode"])c.cm_barcode=root["cm_update"]["barcode"].as<std::string>();}
@@ -100,7 +104,7 @@ void save_config(const Config& c,const std::filesystem::path& path){
     root["timeout"]=c.timeout;root["transport_element"]=c.transport_element;root["continue_on_error"]=c.continue_on_error;
     for(const auto& d:c.drives){YAML::Node entry;entry["device"]=d.device;if(d.element>=0)entry["element"]=d.element;
         entry["confirmed_mapping"]=d.confirmed_mapping;root["drives"].push_back(entry);}
-    root["http"]["url"]=c.url;root["http"]["user"]=c.user;root["http"]["password_env"]=c.password_env;root["http"]["ca_bundle"]=c.ca_bundle;
+    root["http"]["url"]=c.url;root["http"]["unassigned_url"]=c.unassigned_url;root["http"]["user"]=c.user;root["http"]["password_env"]=c.password_env;root["http"]["ca_bundle"]=c.ca_bundle;
     YAML::Emitter emitter;emitter<<root;
     std::ofstream output(path,std::ios::binary|std::ios::trunc);if(!output)throw std::runtime_error("Cannot create YAML configuration");
     output<<"# LTO Squiz. read_only: true prevents writing our user data to CM.\n"

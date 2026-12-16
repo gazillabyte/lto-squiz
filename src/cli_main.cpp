@@ -31,23 +31,26 @@ volatile std::sig_atomic_t interrupted{};
 void stop(int){interrupted=1;}
 bool cancelled(){return interrupted!=0;}
 class UploadError:public std::runtime_error {using std::runtime_error::runtime_error;};
-int live(const cli::Config& c,bool verbose){
-    std::vector<spdlog::sink_ptr> sinks{std::make_shared<spdlog::sinks::stderr_color_sink_mt>()};
-    if(!c.log_file.empty()){
-#ifdef _WIN32
-        sinks.push_back(std::make_shared<spdlog::sinks::basic_file_sink_mt>(std::filesystem::u8path(c.log_file).wstring()));
-#else
-        sinks.push_back(std::make_shared<spdlog::sinks::basic_file_sink_mt>(c.log_file));
-#endif
+/** @brief Print the complete account list on stdout, separate from diagnostic logging. */
+void print_unassigned(const std::vector<UnassignedTape>& tapes){
+    std::cout<<"Unassigned tapes: "<<tapes.size()<<'\n';
+    if(tapes.empty())return;
+    size_t width=std::string("Manufacturer").size();
+    for(const auto& tape:tapes)width=std::max(width,tape.manufacturer.size());
+    const auto row=[width](const std::string& uuid,const std::string& maker,const std::string& date,const std::string& barcode){
+        std::cout<<spdlog::fmt_lib::format("{:<36}  {:<{}}  {:<12}  {}\n",uuid,maker,width,date,barcode);
+    };
+    row("Tape UUID","Manufacturer","Manufactured","Barcode");
+    row(std::string(36,'-'),std::string(width,'-'),std::string(12,'-'),"-------");
+    for(const auto& tape:tapes){
+        const auto& d=tape.manufacturedate;
+        row(tape.uuid,tape.manufacturer.empty()?"-":tape.manufacturer,
+            d.empty()?"-":d.substr(0,4)+"-"+d.substr(4,2)+"-"+d.substr(6),
+            tape.barcode.empty()?"-":tape.barcode);
     }
-    auto logger=std::make_shared<spdlog::logger>("cli",sinks.begin(),sinks.end());
-    logger->set_level(verbose?spdlog::level::debug:spdlog::level::info);
-    logger->set_pattern("%v");logger->info("LTO-Squiz " LTO_SQUIZ_VERSION " (GazillaByte)");
-    logger->set_pattern("[%Y-%m-%d %H:%M:%S %z] [%^%l%$] %v");
-    logger->flush_on(spdlog::level::info);spdlog::set_default_logger(logger);
-    for(const auto& line:cli::describe_plan(c))spdlog::info("{}",line);
-    spdlog::debug("Configuration validated; {} drives, timeout {} seconds, verbose diagnostics enabled",c.drives.size(),c.timeout);
-    std::signal(SIGINT,stop);std::signal(SIGTERM,stop);
+}
+/** @brief Run the scan in a separate scope to release reservations and handles before querying the server. */
+int scan_devices(const cli::Config& c,bool verbose){
     struct Drive {cli::DriveConfig config;std::unique_ptr<scsi::Device> device;scsi::Inquiry info;};std::vector<Drive> drives;
     for(const auto& config:c.drives){spdlog::debug("Opening drive {} with exclusive access",config.device);auto device=scsi::open_device(config.device,true,!c.read_only);
         const auto info=scsi::inquiry(*device);scsi::require_type(info,1);
@@ -106,9 +109,7 @@ int live(const cli::Config& c,bool verbose){
         JsonUpload request{c.url,c.user,secret?secret:"",report.dump(2)+"\n",report.at("metadata").at("eventid").get<std::string>(),cli::report_filename(report),c.ca_bundle};
         struct Clear {std::string& value;~Clear(){std::fill(value.begin(),value.end(),0);}} clear{request.password};
         const auto result=upload_json(request,cancelled);
-        if(!result.outcome.empty())spdlog::info("Server outcome: {}",result.outcome);
-        if(!result.message.empty())spdlog::info("Server: {}",result.message);
-        for(const auto& note:result.notes)spdlog::info("Server note: {}",note);
+        spdlog::info("{}",upload_log_line(result,request.event_id));
         if(!result.successful())throw UploadError("JSON saved, HTTP upload failed (status "+std::to_string(result.status)+")"+
             (result.error.empty()?(result.accepted?std::string{}:std::string(": endpoint did not accept the report")):": "+result.error));
         spdlog::info("HTTP delivery succeeded ({})",result.status);
@@ -187,6 +188,41 @@ int live(const cli::Config& c,bool verbose){
     for(auto it=reservations.rbegin();it!=reservations.rend();++it)(*it)->release();
     spdlog::info("Library scan complete: {} saved, {} failures",scanned,failed);return failed?4:0;
 }
+int live(const cli::Config& c,bool verbose){
+    std::vector<spdlog::sink_ptr> sinks{std::make_shared<spdlog::sinks::stderr_color_sink_mt>()};
+    if(!c.log_file.empty()){
+#ifdef _WIN32
+        sinks.push_back(std::make_shared<spdlog::sinks::basic_file_sink_mt>(std::filesystem::u8path(c.log_file).wstring()));
+#else
+        sinks.push_back(std::make_shared<spdlog::sinks::basic_file_sink_mt>(c.log_file));
+#endif
+    }
+    auto logger=std::make_shared<spdlog::logger>("cli",sinks.begin(),sinks.end());
+    logger->set_level(verbose?spdlog::level::debug:spdlog::level::info);
+    logger->set_pattern("%v");logger->info("LTO-Squiz " LTO_SQUIZ_VERSION " (GazillaByte)");
+    logger->set_pattern("[%Y-%m-%d %H:%M:%S %z] [%^%l%$] %v");
+    logger->flush_on(spdlog::level::info);spdlog::set_default_logger(logger);
+    for(const auto& line:cli::describe_plan(c))spdlog::info("{}",line);
+    spdlog::debug("Configuration validated; {} drives, timeout {} seconds, verbose diagnostics enabled",c.drives.size(),c.timeout);
+    std::signal(SIGINT,stop);std::signal(SIGTERM,stop);
+    int status=0;
+    try{status=scan_devices(c,verbose);}
+    catch(const UploadError& e){spdlog::error("{}",e.what());status=3;}
+    catch(const std::exception& e){spdlog::error("{}",e.what());status=1;}
+    if(cancelled())return 130;
+    if(!c.unassigned_url.empty()){
+        try{
+            const auto* secret=std::getenv(c.password_env.c_str());
+            InventoryRequest request{c.unassigned_url,c.user,secret?secret:"",c.ca_bundle};
+            struct Clear {std::string& value;~Clear(){std::fill(value.begin(),value.end(),0);}} clear{request.password};
+            const auto tapes=fetch_unassigned(request,cancelled,[](long code){spdlog::info("Unassigned tapes HTTP status {}",code);});
+            if(!cancelled())print_unassigned(tapes);
+        }catch(const std::exception& e){
+            if(!cancelled())spdlog::warn("Unassigned tape lookup failed: {}",e.what());
+        }
+    }
+    return cancelled()?130:status;
+}
 int run_cli(int argc,char** argv){
     auto bootstrap=std::make_shared<spdlog::logger>("cli-bootstrap",std::make_shared<spdlog::sinks::stderr_color_sink_mt>());
     bootstrap->set_pattern("[%Y-%m-%d %H:%M:%S %z] [%^%l%$] %v");spdlog::set_default_logger(bootstrap);
@@ -196,7 +232,6 @@ int run_cli(int argc,char** argv){
     std::string config;app.add_option("-c",config,"YAML configuration to run")->check(CLI::ExistingFile);
     try{app.parse(argc,argv);}catch(const CLI::ParseError& e){app.exit(e);return e.get_exit_code()==0?0:2;}
     try{return config.empty()?cli::configure_interactive():live(cli::load_config(std::filesystem::u8path(config)),verbose);}
-    catch(const UploadError& e){spdlog::error("{}",e.what());return interrupted?130:3;}
     catch(const std::exception& e){spdlog::error("{}",e.what());return interrupted?130:1;}
 }
 }

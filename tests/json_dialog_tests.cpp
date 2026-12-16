@@ -13,6 +13,7 @@
 #include "json_dialog.h"
 #include "app_resources.h"
 #include "tray_commands.h"
+#include "settings_dialog.h"
 #include <fstream>
 #include <filesystem>
 #include <iostream>
@@ -148,10 +149,36 @@ void manufacturer_checks(HINSTANCE instance) {
     squiz::close_all_json_windows(); pump();
 }
 bool fake_updates{};unsigned fake_toggles{};
+int searches=0;
 LRESULT CALLBACK cm_menu_owner(HWND window,UINT message,WPARAM wparam,LPARAM lparam){
+    if(message==squiz::find_scanner_message){++searches;return 0;}
     if(message==squiz::query_cm_updates_message)return fake_updates?1:0;
     if(message==squiz::toggle_cm_updates_message){fake_updates=!fake_updates;++fake_toggles;return fake_updates?1:0;}
     return DefWindowProcW(window,message,wparam,lparam);
+}
+bool inventory_valid=false;
+void CALLBACK inspect_inventory(HWND,UINT,UINT_PTR timer,DWORD){
+    HWND dialog{};
+    EnumThreadWindows(GetCurrentThreadId(),find_grid_dialog,reinterpret_cast<LPARAM>(&dialog));
+    if(!dialog)return;
+    KillTimer(nullptr,timer);
+    auto* grid=DYNAMIC_DOWNCAST(CMFCPropertyGridCtrl,CWnd::FromHandlePermanent(GetDlgItem(dialog,IDC_JSON_GRID)));
+    if(grid && grid->GetPropertyCount()==2){
+        auto* first=grid->GetProperty(0);
+        inventory_valid=CString(first->GetName())==L"0001" &&
+            first->FormatProperty().Find(L"TESTCO")>=0 && first->FormatProperty().Find(L"2024-11-01")>=0 &&
+            CString(first->GetDescription()).Find(L"12345678-1234-4000-8000-123456789abc")>=0 &&
+            CString(grid->GetProperty(1)->GetName())==L"No barcode";
+    }
+    PostMessageW(dialog,WM_COMMAND,IDCANCEL,0);
+}
+void inventory_checks(HINSTANCE instance){
+    auto timer=SetTimer(nullptr,0,100,inspect_inventory);
+    require(timer!=0,"Inventory test timer unavailable");
+    squiz::show_inventory(nullptr,instance,{{"12345678-1234-4000-8000-123456789abc","TESTCO","20241101","0001"},
+                                           {"22345678-1234-4000-8000-123456789abc","","",""}});
+    KillTimer(nullptr,timer);
+    require(inventory_valid,"Inventory grid missing UUID, date, manufacturer or barcode");
 }
 void cm_menu_checks(HINSTANCE instance){
     WNDCLASSW cls{};cls.lpfnWndProc=cm_menu_owner;cls.hInstance=instance;cls.lpszClassName=L"SquizSyntheticMenuOwner";
@@ -160,6 +187,9 @@ void cm_menu_checks(HINSTANCE instance){
     require(owner!=nullptr,"Cannot create isolated CM menu owner");
     require(squiz::begin_json_scan(owner,instance,"01010101",1),"Options test window failed");pump();
     const auto dialog=progress_dialog();const auto menu=GetMenu(dialog);const auto options=GetSubMenu(menu,1);
+    require(options && GetMenuState(options,ID_OPTIONS_FIND_SCANNER,MF_BYCOMMAND)!=UINT(-1),"Missing scanner search");
+    SendMessageW(dialog,WM_COMMAND,ID_OPTIONS_FIND_SCANNER,0);pump();
+    require(searches==1 && !fake_toggles,"Find scanner must request discovery without changing write consent");
     require(options && GetMenuState(options,ID_OPTIONS_CM_UPDATES,MF_BYCOMMAND)!=UINT(-1),"Options does not contain CM update command");
     SendMessageW(dialog,WM_INITMENUPOPUP,reinterpret_cast<WPARAM>(options),MAKELPARAM(1,FALSE));
     require(!(GetMenuState(options,ID_OPTIONS_CM_UPDATES,MF_BYCOMMAND)&MF_CHECKED) && !fake_toggles,"Opening Options changed consent");
@@ -195,6 +225,7 @@ int wmain(int argc,wchar_t** argv) {
             return 0;
         }
         cm_menu_checks(instance);
+        inventory_checks(instance);
         progress_checks(instance);
         manufacturer_checks(instance);
         require(squiz::show_json_window(nullptr,instance,"A1B2C3D4.json",R"({"tape":{"serial":"first","usagecount":5},"usage":[{"stats":{"threadcount":1202}}]})"),"First scan failed");

@@ -393,6 +393,9 @@ public:
         menu->CheckMenuItem(ID_OPTIONS_CM_UPDATES,MF_BYCOMMAND|(enabled?MF_CHECKED:MF_UNCHECKED));
         menu->EnableMenuItem(ID_OPTIONS_CM_UPDATES,MF_BYCOMMAND|(available?MF_ENABLED:MF_GRAYED));
     }
+    afx_msg void OnFindScanner() {
+        if(::IsWindow(owner_))::PostMessageW(owner_,find_scanner_message,0,0);
+    }
     afx_msg void OnCmUpdates() {
         if(::IsWindow(owner_))::SendMessageW(owner_,toggle_cm_updates_message,0,0);
         refresh_cm_menu(GetMenu());
@@ -453,6 +456,7 @@ BEGIN_MESSAGE_MAP(JsonDialog,CDialogEx)
     ON_COMMAND(ID_SCAN_DETACH, &JsonDialog::OnDetach)
     ON_MESSAGE(tear_off_message, &JsonDialog::OnTearOff)
     ON_COMMAND(ID_HELP_ABOUT, &JsonDialog::OnAbout)
+    ON_COMMAND(ID_OPTIONS_FIND_SCANNER, &JsonDialog::OnFindScanner)
     ON_COMMAND(ID_OPTIONS_CM_UPDATES, &JsonDialog::OnCmUpdates)
     ON_WM_INITMENUPOPUP()
     ON_REGISTERED_MESSAGE(AFX_WM_CHANGE_ACTIVE_TAB, &JsonDialog::OnTabChanged)

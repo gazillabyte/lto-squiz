@@ -8,6 +8,7 @@
  */
 #include "app_service.h"
 #include <squiz/decoder.hpp>
+#include <squiz/application_data.hpp>
 #include "connection_store.h"
 #include <chrono>
 #include <fstream>
@@ -47,6 +48,16 @@ int main() {
         require(restored.endpoint == connection.endpoint && restored.user_id == connection.user_id && restored.password == connection.password && restored.poll_seconds == 20, "Protected connection round trip failed");
         require(load_connection_record(config,vault,save,false).password.empty(), "Metadata-only load returned a password");
         require(credentials.size() == 1 && credentials.count(connection_target), "Connection must use one fixed credential target");
+        require(restored.inventory_url.empty(),"Unexpected inventory URL default");
+        auto inventory=connection;inventory.inventory_url=L"https://example.invalid/list";
+        for(bool uploads:{true,false}){
+            if(!uploads)inventory.endpoint.clear();
+            save_connection_record(inventory,config,vault,save);
+            auto roundtrip=load_connection_record(config,vault,save,true);
+            require(roundtrip.inventory_url==inventory.inventory_url && roundtrip.endpoint==inventory.endpoint &&
+                    roundtrip.password==inventory.password && saved_config.dump().find("/list")==std::string::npos,
+                    "Inventory credentials leaked or were lost");
+        }
         auto failed_config = Config{{"endpoint","https://example.invalid/old"},{"userId","old"},{"pollSeconds",10}};
         CredentialAccess unavailable = vault;
         unavailable.write = [](const std::wstring&, const CredentialBytes&) { throw std::runtime_error("Unavailable vault"); };
@@ -179,6 +190,49 @@ int main() {
         require(std::string(std::istreambuf_iterator<char>(saved),{}) == report.json, "Local JSON differs from report");
         saved.close();
         settings.endpoint=L"https://example.invalid/ingest"; settings.user_id=L"user"; settings.password=L"secret";
+        // A type-2 CM is readable but outside the supported RF write profile.
+        auto older=chip;
+        older.cm_info->type=2;
+        auto small=memory;
+        small.resize(8160);
+        small[5]=8;
+        small[7]=2;
+        int attempts=0;
+        const DesktopUpdate unsupported=[&](const Report&,bool&){
+            ++attempts;
+            return raw_squiz_payload(small);
+        };
+        for(bool enabled:{true,false}){
+            const auto scan=prepare_desktop_scan(older,small,enabled,unsupported);
+            require(attempts==1 && !scan.write_uncertain && scan.update_error.empty()==!enabled,
+                    "Unsupported write must warn only when enabled");
+            const auto parsed=CmDecoder{}.parse_json(scan.report.json);
+            require(parsed["metadata"]["cmupdated"]==false && parsed["tape"]["cm"]["bytecount"]==8160,
+                    "Unsupported write lost the original CM");
+            bool displayed=false;
+            int posts=0;
+            const auto result=deliver_report(scan.report,settings,directory,nullptr,
+                [&](const HttpRequest& request,const std::atomic_bool*){
+                    ++posts;
+                    require(displayed && request.report.json==scan.report.json,"Upload must follow saved report display");
+                    return HttpResponse{200,{},L"accepted",true};
+                },[&]{
+                    std::ifstream file(directory/L"01020304.squiz",std::ios::binary);
+                    displayed=std::string(std::istreambuf_iterator<char>(file),{})==scan.report.json;
+                });
+            require(result.success && result.sent && posts==1 && displayed,"Readable tape must save and post once");
+        }
+        std::string event;
+        const auto uncertain=prepare_desktop_scan(older,small,true,[&](const Report& before,bool& started)->std::vector<uint8_t>{
+            event=before.event_id;
+            started=true;
+            throw std::runtime_error("verification failed");
+        });
+        const auto retained=CmDecoder{}.parse_json(uncertain.report.json);
+        require(uncertain.write_uncertain && retained["metadata"]["cmupdated"]=="unknown" &&
+                retained["metadata"]["eventid"]==event,"Unverified write must retain scan identity and unknown outcome");
+        rejects([&]{prepare_desktop_scan(older,bad_memory,true,unsupported);});
+        require(attempts==1,"Invalid CM must never reach the updater");
         delivery = deliver_report(report,settings,directory,nullptr,transport);
         require(delivery.success && delivery.sent && calls == 1, "2xx must indicate upload success");
         receipt=L"updated\nReport updated.\nExisting tape matched.";

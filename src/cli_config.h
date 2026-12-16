@@ -19,7 +19,7 @@ struct Config {
     std::optional<std::string> cm_barcode;
     unsigned timeout{300};
     int transport_element{-1};
-    std::string url,user,password_env{"LTO_SQUIZ_PASSWORD"},ca_bundle;
+    std::string url,user,password_env{"LTO_SQUIZ_PASSWORD"},ca_bundle,unassigned_url;
 };
 Config load_config(const std::filesystem::path& path);
 void save_config(const Config& config,const std::filesystem::path& path);

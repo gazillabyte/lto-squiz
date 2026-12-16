@@ -9,6 +9,10 @@ Squiz CM updates are **off by default**. Reading CM and moving/loading/unloading
 3. Scan a cartridge or use **Check now**. If no Squiz record exists, the barcode-only dialog asks for its barcode (at most ten printable ASCII bytes). **Cancel** declines initialization.
 4. After an accepted new record is written and verified, a message box confirms success. Errors are logged and are not reported as successful updates.
 
+With updates off, the desktop skips all write checks. With updates on, a readable cartridge that does not support writing (such as a type-2 LTO-4 CM) produces a warning. The app still displays and saves the original scan and runs configured uploads and callbacks. The update preference stays enabled for the next compatible cartridge.
+
+If programming starts and verification fails, the report uses the original data with `metadata.cmupdated` set to `"unknown"`. The desktop disables further updates. Inspect the log and cartridge before enabling writes again. Use **Check now** to rescan a cartridge that is still on the reader.
+
 ## CLI
 
 The setup helper asks whether Squiz may update CM with user data; **No** is selected by default. Only `read_only: false` explicitly enables updates. `--verbose`, movement and `allow_full_load` do not enable them.
