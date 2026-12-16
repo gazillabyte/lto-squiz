@@ -23,7 +23,10 @@ bool valid_poll_interval(int value);
 std::filesystem::path data_directory();
 Settings load_settings(bool include_password = true);
 void save_connection(const Settings& settings);
-void save_poll_interval(int seconds);
+inline constexpr wchar_t preferences_key[]=L"Software\\GazillaByte\\LTO Squiz";
+/// Import a legacy pollSeconds setting only when no valid registry value exists.
+int load_poll_interval(const std::filesystem::path& directory,const wchar_t* key=preferences_key);
+void save_poll_interval(int seconds,const wchar_t* key=preferences_key);
 /** @brief Read explicit desktop CM-write consent from the current-user registry.
  * @param key Registry subkey; tests supply an isolated key instead of user state.
  * @return True only for a readable DWORD exactly equal to one; defaults false.

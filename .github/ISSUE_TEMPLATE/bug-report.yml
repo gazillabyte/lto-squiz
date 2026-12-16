@@ -13,7 +13,7 @@ body:
     attributes:
       label: Application version or build
       description: Find this under Help > About. Include the commit if using your own build.
-      placeholder: "1.0.4"
+      placeholder: "1.0.5"
     validations:
       required: true
   - type: input

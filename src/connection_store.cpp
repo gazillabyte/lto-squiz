@@ -84,7 +84,6 @@ void save_connection_record(const Settings& settings, Config& config, const Cred
     const auto old_target = legacy_target(config);
     store(settings,vault);
     scrub_config(config);
-    config["pollSeconds"] = valid_poll_interval(settings.poll_seconds) ? settings.poll_seconds : 5;
     save(config);
     if (!old_target.empty()) vault.erase(old_target);
 }

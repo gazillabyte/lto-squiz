@@ -28,14 +28,15 @@ MENU IDR_SCAN_MENU
 CAPTION "LTO Squiz"
 FONT 9, "Segoe UI"
 BEGIN
- PUSHBUTTON "Close", IDCANCEL, 218, 261, 50, 12
- CONTROL "", IDC_SCAN_PROGRESS, "msctls_progress32", WS_CHILD | WS_VISIBLE | PBS_MARQUEE, 7, 261, 208, 12
- LTEXT "", IDC_SCAN_STATUS, 7, 246, 261, 12, SS_LEFTNOWORDWRAP | SS_ENDELLIPSIS | SS_NOTIFY | SS_CENTERIMAGE
+ CONTROL "", IDC_DIALOG_GRIP, "ScrollBar", SBS_SIZEGRIP, 265, 270, 10, 10
+ PUSHBUTTON "Close", IDCANCEL, 218, 258, 50, 12
+ CONTROL "", IDC_SCAN_PROGRESS, "msctls_progress32", WS_CHILD | WS_VISIBLE | PBS_MARQUEE, 7, 258, 208, 12
+ LTEXT "", IDC_SCAN_STATUS, 7, 243, 261, 12, SS_LEFTNOWORDWRAP | SS_ENDELLIPSIS | SS_NOPREFIX | SS_NOTIFY | SS_CENTERIMAGE
 END
 
 1 VERSIONINFO
-FILEVERSION 1,0,4,0
-PRODUCTVERSION 1,0,4,0
+FILEVERSION 1,0,5,0
+PRODUCTVERSION 1,0,5,0
 FILETYPE VFT_APP
 BEGIN
  BLOCK "StringFileInfo"
@@ -44,10 +45,10 @@ BEGIN
   BEGIN
    VALUE "CompanyName", "GazillaByte\0"
    VALUE "FileDescription", "LTO Squiz RFID reader discovery\0"
-   VALUE "FileVersion", "1.0.4\0"
+   VALUE "FileVersion", "1.0.5\0"
    VALUE "LegalCopyright", "Copyright (c) 2026 GazillaByte\0"
    VALUE "ProductName", "LTO Squiz\0"
-   VALUE "ProductVersion", "1.0.4\0"
+   VALUE "ProductVersion", "1.0.5\0"
   END
  END
  BLOCK "VarFileInfo"
@@ -56,13 +57,28 @@ BEGIN
  END
 END
 
-IDD_INVENTORY DIALOGEX 0, 0, 330, 235
-STYLE DS_SETFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+IDD_SAVED_REPORTS DIALOGEX 0, 0, 510, 235
+STYLE DS_SETFONT | WS_THICKFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
 EXSTYLE WS_EX_APPWINDOW
-CAPTION "LTO Squiz - Unassigned tapes"
+CAPTION ""
 FONT 9, "Segoe UI"
 BEGIN
- PUSHBUTTON "Close", IDCANCEL, 273, 216, 50, 12
+ CONTROL "", IDC_JSON_GRID, "SysListView32", WS_TABSTOP | WS_BORDER | LVS_REPORT | LVS_SHOWSELALWAYS, 7, 7, 496, 199
+ CONTROL "", IDC_DIALOG_GRIP, "ScrollBar", SBS_SIZEGRIP, 500, 225, 10, 10
+ LTEXT "", IDC_REPORT_STATUS, 7, 213, 380, 12, SS_CENTERIMAGE | SS_NOPREFIX
+ DEFPUSHBUTTON "", IDOK, 396, 213, 50, 12
+ PUSHBUTTON "", IDCANCEL, 453, 213, 50, 12
+END
+
+IDD_INVENTORY DIALOGEX 0, 0, 417, 235
+STYLE DS_SETFONT | WS_THICKFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+EXSTYLE WS_EX_APPWINDOW
+CAPTION ""
+FONT 9, "Segoe UI"
+BEGIN
+ CONTROL "", IDC_JSON_GRID, "SysListView32", WS_TABSTOP | WS_BORDER | LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS, 7, 7, 403, 199
+ CONTROL "", IDC_DIALOG_GRIP, "ScrollBar", SBS_SIZEGRIP, 407, 225, 10, 10
+ PUSHBUTTON "Close", IDCANCEL, 360, 213, 50, 12
 END
 
 IDD_ABOUT DIALOGEX 0, 0, 280, 146
@@ -86,6 +102,8 @@ BEGIN
  IDS_CONNECTION_FOOTER "Leave either URL blank to disable that service. Both use the same Windows Credential Manager login."
  IDS_DIALOG_INIT_ERROR "The connection dialog could not be initialized."
  IDS_SCAN_TITLE "LTO Squiz"
+ IDS_GENERATION_UNKNOWN "Unknown generation"
+ IDS_RETURN_TO_TABS "Release to return to tabs"
  IDS_SCAN_READING "Reading cartridge memory..."
  IDS_SCAN_DECODING "Decoding cartridge memory..."
  IDS_SCAN_SAVING "Saving JSON report..."
@@ -108,11 +126,15 @@ BEGIN
  IDS_INVENTORY_LABEL "Unassigned tapes URL"
  IDS_INVENTORY_HELP "Full HTTPS address for the startup lookup, normally ending in /api/v1/tapes/unassigned. Use the same server as uploads."
  IDS_INVENTORY_TITLE "Unassigned tapes"
+ IDS_INVENTORY_CAPTION "LTO Squiz - Unassigned tapes"
  IDS_INVENTORY_LOADING "Checking unassigned tapes..."
  IDS_INVENTORY_ERROR "Tape list unavailable. See log."
  IDS_INVENTORY_BARCODE "No barcode"
- IDS_INVENTORY_REFRESH "Refresh tape list"
+ IDS_INVENTORY_VIEW "View unassigned tapes"
+ IDS_INVENTORY_REFRESH "Refresh unassigned tapes"
  IDS_INVENTORY_UNKNOWN "Unknown manufacturer"
+ IDS_INVENTORY_NO_DATE "No manufacture date"
+ IDS_INVENTORY_CMID "CM-ID"
  IDS_CONNECTION_TITLE "LTO Squiz - Connection settings"
  IDS_ENDPOINT_LABEL "Upload URL"
  IDS_ENDPOINT_HELP "HTTPS URL receiving the cartridge JSON. Leave blank to save locally without uploading."
@@ -273,7 +295,7 @@ BEGIN
  POPUP "&Options"
  BEGIN
   MENUITEM "Find scanner", ID_OPTIONS_FIND_SCANNER
-  MENUITEM "Update Squiz CM user data", ID_OPTIONS_CM_UPDATES
+  MENUITEM "Enable Squiz CM updates", ID_OPTIONS_CM_UPDATES
  END
  POPUP "&Help"
  BEGIN
@@ -316,7 +338,15 @@ STRINGTABLE
 BEGIN
  IDS_TRAY_CHECK "Check now"
  IDS_TRAY_QUEUED "Check now (queued)"
- IDS_TRAY_REPORTS "Open reports folder"
+ IDS_TRAY_REPORTS "Saved reports..."
+ IDS_REPORT_CAPTION "LTO Squiz - Saved reports"
+ IDS_REPORT_OPEN "Add to tabs"
+ IDS_REPORT_FILE "File name"
+ IDS_REPORT_LOADING "Reading saved reports..."
+ IDS_REPORT_STATUS "Reports found: %u    Skipped: %u"
+ IDS_REPORT_ERROR "Could not read the reports directory."
+ IDS_REPORT_EMPTY "No saved reports found."
+ IDS_REPORT_UNKNOWN "Unknown"
  IDS_TRAY_CLOSE "Close all windows"
  IDS_TRAY_SETTINGS "Connection settings..."
  IDS_TRAY_SECONDS "seconds"
@@ -327,7 +357,8 @@ BEGIN
  IDS_TRAY_EXIT "Exit LTO Squiz"
  IDS_FIND_SCANNER "Find scanner"
  IDS_FINDING_SCANNER "Finding scanner..."
- IDS_CM_UPDATE_MENU "Update Squiz CM user data"
+ IDS_CM_ENABLE "Enable Squiz CM updates"
+ IDS_CM_DISABLE "Disable Squiz CM updates"
  IDS_OPTIONS_MENU "&Options"
  IDS_SAVED_REPORT "Saved report opened. No reader scan or upload was started."
  IDS_CM_UPDATE_SKIPPED "The CM could not be updated. No write was attempted. The scan will continue with the original data. See the log for details."

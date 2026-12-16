@@ -203,13 +203,17 @@ void group_applications(Json& document,const MamAttributes& attributes) {
     if(!app.empty())document["tape"]["app"]=std::move(app);
 }
 }
-Json CmDecoder::decode(const Bytes& memory, const MamAttributes& supplied_attributes) const {
+size_t CmDecoder::raw_image_size(const Bytes& memory) {
     if (memory.size() < 32) throw std::runtime_error("Raw CM header is incomplete");
     if ((memory[0]^memory[1]^memory[2]^memory[3]) != memory[4]) throw std::runtime_error("Raw CM serial check byte is invalid");
     if (be16(memory,6)<1 || be16(memory,6)>3) throw std::runtime_error("Unsupported CM transponder type");
     const auto nominal = size_t(memory[5])*1024;
     if (nominal != 4096 && nominal != 8192 && nominal != 16384 && nominal != 32768) throw std::runtime_error("Unknown CM size");
-    if (memory.size() != (nominal == 4096 ? nominal : nominal/8192*8160)) throw std::runtime_error("Raw CM size does not match its usable capacity");
+    return nominal == 4096 ? nominal : nominal/8192*8160;
+}
+Json CmDecoder::decode(const Bytes& memory, const MamAttributes& supplied_attributes) const {
+    if (memory.size()!=raw_image_size(memory)) throw std::runtime_error("Raw CM size does not match its usable capacity");
+    const auto nominal=size_t(memory[5])*1024;
     auto attributes=decode_mam_pages(memory);
     for (const auto& [id,attribute]:supplied_attributes) attributes[id]=attribute;
     Json result = {{"CM",{{"chipId",hex(Bytes(memory.begin(),memory.begin()+4))},{"type",be16(memory,6)},
@@ -302,6 +306,14 @@ Json CmDecoder::with_metadata(const Json& fields,const ReportMetadata& metadata)
     for(const auto& [key,value]:fields.items())document[key]=value;
     return document;
 }
+std::string CmDecoder::require_chip_id(const Json& report) {
+    const auto id=Json::json_pointer("/tape/cm/chipid");
+    if(report.contains(id) && report.at(id).is_string()) {
+        const auto& value=report.at(id).get_ref<const std::string&>();
+        if(value.size()==8 && value.find_first_not_of("0123456789ABCDEF")==std::string::npos)return value;
+    }
+    throw std::runtime_error("Missing or invalid tape.cm.chipid: expected eight uppercase hexadecimal characters");
+}
 Json CmDecoder::parse_json(const std::string& text) const {
     auto report=Json::parse(text);
     const auto require=[](bool valid,const char* message){if(!valid)throw std::runtime_error(message);};
@@ -315,7 +327,7 @@ Json CmDecoder::parse_json(const std::string& text) const {
     if(!metadata["scantimestamp"].is_number_unsigned())require(metadata["scantimestamp"].get<int64_t>()>=0,"Squiz creation time must be nonnegative");
     require(!report.contains("source") && !report.contains("vendor"),"External enrichment sections are not supported");
     const auto& tape=report["tape"];
-    if(tape.contains("cm"))require(tape["cm"].is_object(),"Squiz CM section must be an object");
+    require_chip_id(report);
     if(tape.contains("app")) {
         const auto& app=tape["app"];require(app.is_object(),"Squiz applications must be an object");
         for(const auto* key:{"ltfs","squiz"})if(app.contains(key))require(app[key].is_object(),"Known application section must be an object");
@@ -328,8 +340,7 @@ Json CmDecoder::parse_json(const std::string& text) const {
     return report;
 }
 std::string CmDecoder::create_json(const CmRead& input,const ReportMetadata& metadata) const {
-    const auto fields=std::holds_alternative<Bytes>(input.data)?decode(std::get<Bytes>(input.data)):
-        decode_mam_partitions(std::get<std::map<uint8_t,MamAttributes>>(input.data));
+    const auto fields=decode(input.data);
     auto report=with_metadata(fields,metadata);
     if(!input.previous_report.empty()) {
         const auto previous=parse_json(input.previous_report);

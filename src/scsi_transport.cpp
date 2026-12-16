@@ -31,6 +31,10 @@ void validate(const Bytes& cdb,size_t count,unsigned timeout,bool movement,bool 
     }
     switch(cdb[0]){
     case 0x00:case 0x12:case 0x8C:case 0xB8:case 0x5A:case 0x4D:break;
+    case 0x3C: // Only IBM live cartridge memory, data mode, offset zero.
+        if(cdb.size()==10 && (cdb[2]==0x05 || cdb[2]==0x20) && count>=32 && count<=32768 &&
+            cdb==Bytes({0x3C,2,cdb[2],0,0,0,0,uint8_t(count>>8),uint8_t(count),0}))break;
+        throw std::runtime_error("Invalid cartridge memory READ BUFFER command");
     case 0x16:case 0x17:if(movement || updates)break;throw std::runtime_error("SCSI reservation was not enabled");
     case 0x1E:
         if(movement && count==0 && cdb==Bytes({0x1E,0,0,0,0,0}))break;

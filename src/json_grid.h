@@ -19,6 +19,8 @@ struct JsonGridNode {
     std::optional<uint64_t> mount_number;
     bool boolean{};
 };
+/// Return the recorded LTO generation, or zero for missing or invalid data.
+unsigned json_grid_generation(const std::vector<JsonGridNode>& nodes);
 bool json_grid_is_ltfs(const std::vector<JsonGridNode>& nodes);
 std::string json_grid_display_value(const JsonGridNode& node);
 std::vector<JsonGridNode> json_grid_nodes(const std::string& json);

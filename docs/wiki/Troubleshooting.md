@@ -33,7 +33,7 @@ An unchanged cartridge is deliberately not reread on every poll. Use **Check now
 
 ## No details window opens
 
-The viewer opens when no HTTP or active callback processing is attempted. If an endpoint or callback is configured, inspect its status and open the saved report via **Open reports folder**. A failed delivery does not automatically open the viewer.
+The viewer opens when no HTTP or active callback processing is attempted. If an endpoint or callback is configured, inspect its status and open the saved report via **Saved reports**. A failed delivery does not automatically open the viewer.
 
 ## No notification appears
 

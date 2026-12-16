@@ -1,6 +1,6 @@
 # Copyright (c) 2026 GazillaByte. SPDX-License-Identifier: MIT
 Name:           lto-squiz
-Version:        1.0.4
+Version:        1.0.5
 Release:        1%{?dist}
 Summary:        Read cartridge memory through LTO tape drives and libraries
 
@@ -61,6 +61,9 @@ sed -i 's/\r$//' README.md cli.md cm-application-data.md
 %{_mandir}/man1/lto-squiz.1*
 
 %changelog
+* Thu Dec 17 2026 GazillaByte <gerard.nicol@gazillabyte.com> - 1.0.5-1
+- Read live IBM cartridge memory and list LTO generation in unassigned inventory.
+
 * Wed Dec 16 2026 GazillaByte <gerard.nicol@gazillabyte.com> - 1.0.4-1
 - Add the optional unassigned tape list and HTTP response diagnostics.
 

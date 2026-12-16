@@ -8,9 +8,18 @@
 #pragma once
 #include <windows.h>
 #include <filesystem>
+#include <atomic>
 #include <string>
 #include <vector>
 namespace squiz {
+/// Display metadata only. Always reopen the original file by its enumerated path.
+struct ReportRow {
+    std::filesystem::path path;
+    std::string cmid,manufacturer,manufacturedate,barcode,generation;
+};
+struct ReportListing { std::vector<ReportRow> rows; size_t skipped{}; };
+/// Enumerate the local report directory without following links or reading settings.
+ReportListing list_saved_reports(const std::filesystem::path& directory,const std::atomic_bool& cancel);
 /** @brief Validated report text and its original Unicode path. */
 struct SavedReport {std::filesystem::path path;std::string json;};
 /** @brief Read a bounded .squiz (or legacy .json) document with a tape object.

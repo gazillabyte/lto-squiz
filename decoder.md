@@ -4,7 +4,9 @@ Copyright (c) 2026 GazillaByte. Native layout adaptation includes MIT-licensed L
 
 `CmDecoder` is a stateless C++ class in [libsquiz](libsquiz/README.md), declared in `libsquiz/include/squiz/decoder.hpp`. The portable library owns raw CM and SCSI MAM interpretation, LTFS detection and JSON report creation for both the tray application and CLI. Every client calls exactly `CmDecoder::create_json(const CmRead&, const ReportMetadata&)`; alternate report builders and host/library enrichment APIs have been removed. `CmDecoder::parse_json()` checks structural landmarks without exhaustive per-field validation. Reader DLLs return raw memory and identity; they do not interpret fields or create JSON.
 
-`create_json(memory, capture, attributes)` returns the complete UTF-8 JSON document. It validates the expected chip identity/type, includes `"creator": "LTO Squiz"`, schema version, capture metadata, and available decoded fields. All report keys are lowercase and `tape.cm.type` is a number (1, 2, or 3). `CmCapture` supplies the reader name, event UUID, UTC capture timestamp, and expected RF identity. The app creates that metadata and handles local file persistence/upload; report construction belongs to the decoder. Missing capture metadata, incomplete memory, unsupported chip types, and invalid serial check bytes are rejected.
+All report creators supply complete raw CM bytes via CmRead. On IBM ULT3580 drives, the CLI reads the first 32 bytes from the live cartridge memory buffer, determines the usable capacity with the shared header validator, then reads that many bytes from offset zero. The header must match across both reads. The chip ID is the first four bytes in RF order, encoded as eight uppercase hexadecimal characters. The next byte is the XOR check byte. Logical MAM responses cannot supply a replacement chip ID.
+
+The shared creator generates the event UUID and UTC epoch time and checks the same chip ID and serial on a verified update. The parser rejects missing or malformed tape.cm.chipid values. Format validation alone cannot authenticate an externally supplied scan.
 
 `decode()` exposes decoded sections for inspection/tests. `parse_mam_attributes()` handles normalized SCSI attribute responses and `decode_ltfs()` interprets supplied attributes. These do not equate a SCSI attribute identifier with a physical NFC address.
 
@@ -15,10 +17,10 @@ Copyright (c) 2026 GazillaByte. Native layout adaptation includes MIT-licensed L
 | Cartridge manufacturer `0x001` | 0, 1, 2 / 64 | Root-level manufacturer string, cartridge serial, valid manufacture date, and generation from the internal cartridge-type bitmap. |
 | Media manufacturer `0x002` | 0, 1 / 64 | Printable servowriter/manufacturer identity. |
 | Initialisation `0x101` | 0 / 64 | Initializing drive manufacturer and ID. |
-| Cartridge status `0x105` | 0, 2 / 32 | Thread/usage count, TapeAlert bits, unload status. Newer version-2 prefixes require agreement with the checked slot-0 usage snapshot. |
-| Cartridge status `0x105` | 4 / 96 | Thread count only, requiring agreement with the checked slot-0 usage snapshot. Other modern status fields remain omitted pending layout verification. |
+| Cartridge status `0x105` | 0, 2 / 32 | Thread/usage count, TapeAlert bits, unload status. Newer version-2 prefixes require agreement with the latest checked usage snapshot. |
+| Cartridge status `0x105` | 3 / 64 and 4 / 96 | Thread count only, requiring agreement with the latest checked usage snapshot. Other modern status fields remain omitted pending layout verification. |
 | Usage `0x108`â€“`0x10B` | 0 / 64 | Drive identity, thread count, data-set counters, retries, unrecovered errors, suspended-write counters. |
-| Usage `0x108`â€“`0x10B` | 2 / 96 | Updated 16-byte drive ID and shifted counters from the newer upstream layout. |
+| Usage `0x108`â€“`0x10B` | 1, 2 / 96 | Updated 16-byte drive ID and shifted counters from the newer upstream layout. |
 
 Usage entries are snapshots, not independent increments to sum together. Data-set counts are not byte counts. 64-bit counters are decimal strings so JSON consumers do not lose precision. Zero counts are retained. `tape.cm.usagecountsource` distinguishes a raw status thread count from a supplied normalized MAM load count.
 

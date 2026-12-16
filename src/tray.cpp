@@ -10,6 +10,7 @@
 #include "reader_worker.h"
 #include "logging.h"
 #include "app_resources.h"
+#include "menu_icons.h"
 #include "app_service.h"
 #include "settings_dialog.h"
 #include "tray_commands.h"
@@ -38,7 +39,7 @@ constexpr UINT exit_command = 1;
 constexpr UINT open_log_command = 2;
 constexpr UINT settings_command = 3;
 constexpr UINT scan_command = 4;
-constexpr UINT folder_command = 5;
+constexpr UINT reports_command = 5;
 constexpr UINT close_windows_command = 6;
 constexpr UINT about_command = 7;
 constexpr UINT inventory_command=9,refresh_inventory_command=10;
@@ -168,20 +169,21 @@ void collect_inventory(){
         trace(L"Cannot start unassigned tape lookup: "+squiz::wide(e.what()));
     }
 }
-void toggle_cm_updates(HWND window) {
-    try{const bool enabled=!cm_updates_enabled.load();squiz::save_cm_updates_enabled(enabled);cm_updates_enabled.store(enabled);
+void set_cm_updates(HWND window,bool enabled) {
+    try{squiz::save_cm_updates_enabled(enabled);cm_updates_enabled.store(enabled);
         trace(enabled?L"User explicitly enabled Squiz CM updates.":L"User disabled Squiz CM updates.");}
-    catch(const std::exception& e){MessageBoxW(window,squiz::wide(e.what()).c_str(),scan_text(IDS_CM_UPDATE_MENU).c_str(),MB_OK|MB_ICONERROR);}
+    catch(const std::exception& e){MessageBoxW(window,squiz::wide(e.what()).c_str(),scan_text(IDS_CM_UPDATED_TITLE).c_str(),MB_OK|MB_ICONERROR);}
 }
-bool open_saved_reports(HWND owner,const std::vector<std::filesystem::path>& paths){
+bool open_saved_reports(HWND owner,const std::vector<std::filesystem::path>& paths,bool activate=true){
     bool opened=false;
     for(const auto& path:paths)try{
         const auto report=squiz::load_saved_report(path);
         const auto filename=report.path.filename().u8string();
         if(!squiz::show_json_window(owner,app_instance,filename,report.json))throw std::runtime_error("Cannot display this report");
-        squiz::activate_json_window(filename);opened=true;
+        if(activate)squiz::activate_json_window(filename);
+        opened=true;
         trace(L"Opened saved Squiz report: "+report.path.wstring());
-    }catch(const std::exception& e){MessageBoxW(owner,squiz::wide(e.what()).c_str(),L"LTO Squiz - Open report",MB_OK|MB_ICONERROR);}
+    }catch(const std::exception& e){MessageBoxW(owner,squiz::wide(e.what()).c_str(),scan_text(IDS_REPORT_CAPTION).c_str(),MB_OK|MB_ICONERROR);}
     return opened;
 }
 void show_result();
@@ -506,8 +508,8 @@ LRESULT CALLBACK window_proc(HWND window, UINT event, WPARAM wparam, LPARAM lpar
     case cm_update_verified_message:
         if(!closing.load())MessageBoxW(window,scan_text(IDS_CM_UPDATED_MESSAGE).c_str(),scan_text(IDS_CM_UPDATED_TITLE).c_str(),MB_OK|MB_ICONINFORMATION);
         return 0;
-    case squiz::toggle_cm_updates_message:
-        toggle_cm_updates(window);
+    case squiz::set_cm_updates_message:
+        set_cm_updates(window,wparam==1);
         return cm_updates_enabled.load()?1:0;
     case cm_registration_message: {
         auto* prompt=reinterpret_cast<RegistrationPrompt*>(lparam);
@@ -564,47 +566,54 @@ LRESULT CALLBACK window_proc(HWND window, UINT event, WPARAM wparam, LPARAM lpar
         if (LOWORD(lparam) == WM_CONTEXTMENU || LOWORD(lparam) == NIN_SELECT || LOWORD(lparam) == NIN_KEYSELECT || (!version_four && lparam == WM_RBUTTONUP)) {
             POINT point{};
             GetCursorPos(&point);
+            using squiz::MenuGlyph;
+            squiz::MenuIcons icons;
+            icons.initialize(window);
             HMENU menu = CreatePopupMenu();
-            AppendMenuW(menu, MF_STRING | MF_DISABLED, 0, reader_message.empty() ? L"Discovering readers..." : reader_message.c_str());
-            if (!cm_message.empty()) AppendMenuW(menu, MF_STRING | MF_DISABLED, 0, cm_message.c_str());
-            if (!delivery_message.empty()) AppendMenuW(menu, MF_STRING | MF_DISABLED, 0, delivery_message.substr(0,delivery_message.find(L'\n')).c_str());
+            icons.append(menu, MF_STRING | MF_DISABLED, 0, reader_message.empty() ? L"Discovering readers..." : reader_message.c_str(),MenuGlyph::scanner);
+            if (!cm_message.empty()) icons.append(menu, MF_STRING | MF_DISABLED, 0, cm_message.c_str(),MenuGlyph::chip);
+            if (!delivery_message.empty()) icons.append(menu, MF_STRING | MF_DISABLED, 0, delivery_message.substr(0,delivery_message.find(L'\n')).c_str(),MenuGlyph::delivery);
             AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
             const bool finding=discovery_pending || active_request==ScanRequest::rediscover;
-            AppendMenuW(menu,MF_STRING|(finding?MF_GRAYED:0),ID_OPTIONS_FIND_SCANNER,
-                scan_text(finding?IDS_FINDING_SCANNER:IDS_FIND_SCANNER).c_str());
-            AppendMenuW(menu,MF_STRING|(manual_scan_pending?MF_GRAYED:0),scan_command,
-                scan_text(manual_scan_pending?IDS_TRAY_QUEUED:IDS_TRAY_CHECK).c_str());
+            icons.append(menu,MF_STRING|(finding?MF_GRAYED:0),ID_OPTIONS_FIND_SCANNER,
+                scan_text(finding?IDS_FINDING_SCANNER:IDS_FIND_SCANNER).c_str(),MenuGlyph::find);
+            icons.append(menu,MF_STRING|(manual_scan_pending?MF_GRAYED:0),scan_command,
+                scan_text(manual_scan_pending?IDS_TRAY_QUEUED:IDS_TRAY_CHECK).c_str(),MenuGlyph::scan);
 
             AppendMenuW(menu,MF_SEPARATOR,0,nullptr);
             if(inventory_configured){
                 const bool busy=inventory_job.valid() || inventory_pending;
-                const auto title=busy?scan_text(IDS_INVENTORY_LOADING):inventory_failed?scan_text(IDS_INVENTORY_ERROR):
-                    scan_text(IDS_INVENTORY_TITLE)+L" ("+std::to_wstring(inventory.size())+L")";
-                AppendMenuW(menu,MF_STRING|(inventory.empty()?MF_GRAYED:0),inventory_command,title.c_str());
-                AppendMenuW(menu,MF_STRING|(busy?MF_GRAYED:0),refresh_inventory_command,scan_text(IDS_INVENTORY_REFRESH).c_str());
+                HMENU tapes=CreatePopupMenu();
+                auto title=scan_text(IDS_INVENTORY_TITLE);
+                if(!busy && !inventory_failed)title+=L" ("+std::to_wstring(inventory.size())+L")";
+                const auto view=scan_text(busy?IDS_INVENTORY_LOADING:inventory_failed?IDS_INVENTORY_ERROR:IDS_INVENTORY_VIEW);
+                icons.append(tapes,MF_STRING|(inventory.empty()?MF_GRAYED:0),inventory_command,view.c_str(),MenuGlyph::list);
+                icons.append(tapes,MF_STRING|(busy?MF_GRAYED:0),refresh_inventory_command,scan_text(IDS_INVENTORY_REFRESH).c_str(),MenuGlyph::refresh);
+                if(!icons.append(menu,MF_POPUP,reinterpret_cast<UINT_PTR>(tapes),title.c_str(),MenuGlyph::inventory))DestroyMenu(tapes);
             }
-            AppendMenuW(menu,MF_STRING,folder_command,scan_text(IDS_TRAY_REPORTS).c_str());
-            AppendMenuW(menu,MF_STRING|(squiz::json_window_count()?0:MF_GRAYED),close_windows_command,scan_text(IDS_TRAY_CLOSE).c_str());
+            icons.append(menu,MF_STRING,reports_command,scan_text(IDS_TRAY_REPORTS).c_str(),MenuGlyph::reports);
+            icons.append(menu,MF_STRING|(squiz::json_window_count()?0:MF_GRAYED),close_windows_command,scan_text(IDS_TRAY_CLOSE).c_str(),MenuGlyph::close_windows);
 
             AppendMenuW(menu,MF_SEPARATOR,0,nullptr);
             HMENU options=CreatePopupMenu();
-            AppendMenuW(options,MF_STRING,settings_command,scan_text(IDS_TRAY_SETTINGS).c_str());
+            icons.append(options,MF_STRING,settings_command,scan_text(IDS_TRAY_SETTINGS).c_str(),MenuGlyph::connection);
             HMENU intervals=CreatePopupMenu();
             for(auto seconds:{5,10,20,30}){
                 const auto label=std::to_wstring(seconds)+L" "+scan_text(IDS_TRAY_SECONDS);
-                AppendMenuW(intervals,MF_STRING,poll_command_base+seconds,label.c_str());
+                icons.append(intervals,MF_STRING,poll_command_base+seconds,label.c_str(),MenuGlyph::interval);
             }
             CheckMenuRadioItem(intervals,poll_command_base+5,poll_command_base+30,poll_command_base+poll_seconds,MF_BYCOMMAND);
-            AppendMenuW(options,MF_POPUP,reinterpret_cast<UINT_PTR>(intervals),scan_text(IDS_TRAY_INTERVAL).c_str());
+            icons.append(options,MF_POPUP,reinterpret_cast<UINT_PTR>(intervals),scan_text(IDS_TRAY_INTERVAL).c_str(),MenuGlyph::interval);
             AppendMenuW(options,MF_SEPARATOR,0,nullptr);
-            AppendMenuW(options,MF_STRING|(cm_updates_enabled.load()?MF_CHECKED:MF_UNCHECKED),cm_updates_command,scan_text(IDS_CM_UPDATE_MENU).c_str());
-            AppendMenuW(menu,MF_POPUP,reinterpret_cast<UINT_PTR>(options),scan_text(IDS_OPTIONS_MENU).c_str());
-            AppendMenuW(menu,MF_STRING,open_log_command,scan_text(IDS_TRAY_LOG).c_str());
+            const bool offer_enable=!cm_updates_enabled.load();
+            icons.append(options,MF_STRING,cm_updates_command,scan_text(offer_enable?IDS_CM_ENABLE:IDS_CM_DISABLE).c_str(),MenuGlyph::update);
+            icons.append(menu,MF_POPUP,reinterpret_cast<UINT_PTR>(options),scan_text(IDS_OPTIONS_MENU).c_str(),MenuGlyph::options);
+            icons.append(menu,MF_STRING,open_log_command,scan_text(IDS_TRAY_LOG).c_str(),MenuGlyph::log);
             HMENU help=CreatePopupMenu();
-            AppendMenuW(help,MF_STRING,about_command,scan_text(IDS_TRAY_ABOUT).c_str());
-            AppendMenuW(menu,MF_POPUP,reinterpret_cast<UINT_PTR>(help),scan_text(IDS_TRAY_HELP).c_str());
+            icons.append(help,MF_STRING,about_command,scan_text(IDS_TRAY_ABOUT).c_str(),MenuGlyph::about);
+            icons.append(menu,MF_POPUP,reinterpret_cast<UINT_PTR>(help),scan_text(IDS_TRAY_HELP).c_str(),MenuGlyph::help);
             AppendMenuW(menu,MF_SEPARATOR,0,nullptr);
-            AppendMenuW(menu,MF_STRING,exit_command,scan_text(IDS_TRAY_EXIT).c_str());
+            icons.append(menu,MF_STRING,exit_command,scan_text(IDS_TRAY_EXIT).c_str(),MenuGlyph::exit_app);
             SetForegroundWindow(window);
             const auto selected = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON,
                 point.x, point.y, 0, window, nullptr);
@@ -620,14 +629,19 @@ LRESULT CALLBACK window_proc(HWND window, UINT event, WPARAM wparam, LPARAM lpar
                 const auto snapshot=inventory;
                 squiz::show_inventory(window,app_instance,snapshot);
             }
-            if(selected==cm_updates_command)toggle_cm_updates(window);
+            if(selected==cm_updates_command)set_cm_updates(window,offer_enable);
             if (selected == ID_OPTIONS_FIND_SCANNER) request_discovery(window);
             if (selected == scan_command) { start_reader_session(window,false);request_manual_scan(); }
             if (selected == close_windows_command) { squiz::close_all_json_windows(); trace(L"Closed all JSON windows."); }
-            if (selected == folder_command) {
-                const auto directory = squiz::data_directory();
-                std::filesystem::create_directories(directory);
-                ShellExecuteW(window, L"open", directory.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+            if (selected == reports_command) {
+                try {
+                    squiz::show_saved_reports(window,app_instance,squiz::data_directory(),[window](const auto& paths){
+                        open_saved_reports(window,paths,false);
+                    });
+                } catch(const std::exception& e) {
+                    trace(squiz::wide(e.what()));
+                    MessageBoxW(window,scan_text(IDS_REPORT_ERROR).c_str(),scan_text(IDS_REPORT_CAPTION).c_str(),MB_OK|MB_ICONERROR);
+                }
             }
             for (auto seconds : {5,10,20,30}) if (selected == static_cast<int>(poll_command_base)+seconds) {
                 try {
@@ -680,20 +694,20 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR arguments, int) {
             if(!SendMessageTimeoutW(existing,WM_COPYDATA,0,reinterpret_cast<LPARAM>(&packet),SMTO_ABORTIFHUNG,10000,&accepted) || !accepted)
                 throw std::runtime_error("Could not open the report in the running LTO Squiz instance");
             CloseHandle(singleton);return 0;
-        }catch(const std::exception& e){MessageBoxW(nullptr,squiz::wide(e.what()).c_str(),L"LTO Squiz - Open report",MB_OK|MB_ICONERROR);CloseHandle(singleton);return 1;}
+        }catch(const std::exception& e){MessageBoxW(nullptr,squiz::wide(e.what()).c_str(),scan_text(IDS_REPORT_CAPTION).c_str(),MB_OK|MB_ICONERROR);CloseHandle(singleton);return 1;}
     }
     file_viewer_mode=!paths.empty();
     squiz::Log log;
     app_log = &log;
     log_path = log.path().wstring();
-    log.write(paths.empty()?L"LTO Squiz 1.0.4 launch; starting discovery.":L"LTO Squiz 1.0.4 launch; opening saved reports without scanning or delivery.");
+    log.write(paths.empty()?L"LTO Squiz 1.0.5 launch; starting discovery.":L"LTO Squiz 1.0.5 launch; opening saved reports without scanning or delivery.");
     try{
         UINT32 length{};
         if(GetCurrentPackageFullName(&length,nullptr)==APPMODEL_ERROR_NO_PACKAGE)
             squiz::register_squiz_handler(squiz::executable_directory()/L"lto-squiz.exe");
     }catch(const std::exception& e){log.write(L"File association registration failed: "+squiz::wide(e.what()));}
     cm_updates_enabled.store(squiz::load_cm_updates_enabled());
-    try { poll_seconds = squiz::load_settings(false).poll_seconds; }
+    try { poll_seconds = squiz::load_poll_interval(squiz::data_directory()); }
     catch (...) { log.write(L"Settings could not be loaded; using a 5-second polling interval."); }
     taskbar_created = RegisterWindowMessageW(L"TaskbarCreated");
     WNDCLASSW cls{};

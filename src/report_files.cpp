@@ -27,10 +27,13 @@ void value(const std::wstring& path,const wchar_t* name,const std::wstring& text
     if(result!=ERROR_SUCCESS)throw std::runtime_error("Cannot save the Squiz file association");
 }
 }
-SavedReport load_saved_report(const std::filesystem::path& path){
+static bool report_extension(const std::filesystem::path& path){
     auto extension=path.extension().wstring();
     std::transform(extension.begin(),extension.end(),extension.begin(),[](wchar_t c){return static_cast<wchar_t>(std::towlower(c));});
-    if(extension!=L".squiz" && extension!=L".json")throw std::runtime_error("Select a .squiz report file");
+    return extension==L".squiz" || extension==L".json";
+}
+static SavedReport read_report(const std::filesystem::path& path,ReportRow* row){
+    if(!report_extension(path))throw std::runtime_error("Select a .squiz report file");
     if(!std::filesystem::is_regular_file(path))throw std::runtime_error("The report is not a regular file");
     const auto length=std::filesystem::file_size(path);
     if(!length || length>maximum_file)throw std::runtime_error("Squiz reports must be between 1 byte and 16 MiB");
@@ -42,7 +45,48 @@ SavedReport load_saved_report(const std::filesystem::path& path){
     });
     if(!document.is_object() || !document.contains("tape") || !document["tape"].is_object())
         throw std::runtime_error("This file does not contain a Squiz tape report");
+    if(row){
+        using Json=nlohmann::ordered_json;
+        const auto get=[&](const char* pointer)->std::string{
+            Json::json_pointer key(pointer);
+            if(!document.contains(key))return {};
+            const auto& v=document.at(key);
+            if(v.is_number_integer())return v.dump();
+            return v.is_string()?v.get<std::string>():std::string{};
+        };
+        row->path=std::filesystem::absolute(path);
+        row->cmid=get("/tape/cm/chipid");
+        row->manufacturer=get("/tape/manufacturer");
+        if(row->manufacturer.empty())row->manufacturer=get("/tape/manufacturer/name");
+        row->manufacturedate=get("/tape/manufacturedate");
+        if(row->manufacturedate.empty())row->manufacturedate=get("/tape/manufacturedat");
+        row->generation=get("/tape/ltogeneration");
+        for(auto key:{"/tape/app/squiz/barcode","/tape/app/ltfs/barcode","/barcode/value","/barcode","/tape/barcode"}){
+            row->barcode=get(key);
+            if(!row->barcode.empty())break;
+        }
+    }
     return {std::filesystem::absolute(path),std::move(text)};
+}
+SavedReport load_saved_report(const std::filesystem::path& path){
+    return read_report(path,nullptr);
+}
+ReportListing list_saved_reports(const std::filesystem::path& directory,const std::atomic_bool& cancel){
+    ReportListing result;
+    if(!std::filesystem::exists(directory))return result;
+    for(const auto& entry:std::filesystem::directory_iterator(directory)){
+        if(cancel.load())break;
+        const auto& path=entry.path();
+        if(!report_extension(path) || !_wcsicmp(path.filename().c_str(),L"settings.json"))continue;
+        try{
+            if(!std::filesystem::is_regular_file(entry.symlink_status()))continue;
+            ReportRow row;
+            read_report(path,&row);
+            result.rows.push_back(std::move(row));
+        }catch(const std::exception&){++result.skipped;}
+    }
+    std::sort(result.rows.begin(),result.rows.end(),[](const auto& a,const auto& b){return a.path<b.path;});
+    return result;
 }
 void register_squiz_handler(const std::filesystem::path& exe,const std::wstring& classes){
     const auto application=std::filesystem::absolute(exe).wstring();

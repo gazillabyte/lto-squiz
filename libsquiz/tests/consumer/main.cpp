@@ -23,8 +23,9 @@ int main() {
         if(generated["metadata"]["cmupdated"]!=true || generated["metadata"]["leaderloaded"]!="inapplicable" ||
             !generated["metadata"]["scantimestamp"].is_number_integer() || generated["metadata"]["eventid"].get<std::string>().size()!=36)return 1;
         const auto report = squiz::CmDecoder{}.parse_json(squiz::CmDecoder{}.create_json(
-            squiz::CmRead{std::map<uint8_t,squiz::MamAttributes>{{0,attributes}},{}},metadata));
-        return report.at("tape").at("manufacturer")=="TEST" &&
+            squiz::CmRead{raw,{}},metadata));
+        return report.at("tape").at("cm").at("chipid")=="01020304" &&
+            squiz::CmDecoder{}.decode_mam_attributes(attributes)["tape"]["manufacturer"]=="TEST" &&
             report.at("metadata").at("creator")=="LTO Squiz" ? 0 : 1;
     } catch(const std::exception&) { return 1; }
 }

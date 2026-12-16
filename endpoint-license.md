@@ -1,6 +1,6 @@
 # LTO Squiz endpoint specification and license
 
-**Current contract: LTO Squiz 1.0.4; report schema label `1.0`.** Copyright (c) 2026 GazillaByte. This specification is licensed under the repository's [MIT license](LICENSE).
+**Current contract: LTO Squiz 1.0.5; report schema label `1.0`.** Copyright (c) 2026 GazillaByte. This specification is licensed under the repository's [MIT license](LICENSE).
 
 This document describes the current JSON request and JSON acknowledgement. The schema label remains `1.0`, but receivers written for the previous root-level envelope must migrate to the layout below. The [release notes](CHANGELOG.md) describe the changes.
 
@@ -18,12 +18,12 @@ Desktop upload and list URLs, user ID and password are stored together in Window
 | `Content-Type` | `application/json`. |
 | `Accept` | `application/json`. |
 | `Idempotency-Key` | Exactly `metadata.eventid` from this report. |
-| `X-File-Name` | `<CMID>.squiz` when verified; otherwise `scan-<event UUID>.squiz`. |
-| `User-Agent` | `LTO-Squiz/<software version>`, for example `LTO-Squiz/1.0.4`. |
+| `X-File-Name` | Required. `<CMID>.squiz` matching the body. |
+| `User-Agent` | `LTO-Squiz/<software version>`, for example `LTO-Squiz/1.0.5`. |
 
 The body is the UTF-8 JSON document itself, not multipart form data. The connection timeout is 10 seconds; the total request timeout is 30 seconds.
 
-A verified CMID is eight uppercase hexadecimal characters in RF response byte order. A logical SCSI MAM report can omit both CMID and transponder type. A receiver must not infer a CMID from a barcode, tape serial, event UUID or filename, or require RFID-only fields merely to recognize a structurally valid report.
+Every report requires `tape.cm.chipid` in RF byte order, formatted as eight uppercase hexadecimal characters. Each scan replaces the local `<CMID>.squiz` file for that chip and receives a distinct event UUID. Reject missing or malformed CM IDs. Never derive a CM ID from the barcode, serial, filename or event UUID.
 
 ## Current JSON body
 
@@ -35,7 +35,7 @@ All examples in this document are synthetic. The following example shows the cur
     "scanner": "Example RFID reader",
     "schemaversion": "1.0",
     "creator": "LTO Squiz",
-    "softwareversion": "1.0.4",
+    "softwareversion": "1.0.5",
     "scantimestamp": 1577836800,
     "eventid": "00000000-0000-4000-8000-000000000001",
     "transport": "rfid",
@@ -100,7 +100,7 @@ All examples in this document are synthetic. The following example shows the cur
 }
 ```
 
-Desktop and Windows/Linux CLI call exactly `CmDecoder::create_json(CmRead, ReportMetadata)` in libsquiz. Client code does not construct or enrich a separate report. The acquisition representation can be a full raw RFID image or logical SCSI MAM partition attributes; unavailable fields are omitted, not fabricated.
+Desktop and Windows/Linux CLI call exactly `CmDecoder::create_json(CmRead, ReportMetadata)` in libsquiz. Client code does not construct or enrich a separate report. Both RFID and SCSI provide the full raw CM image. Logical MAM attributes alone cannot establish the required chip identity.
 
 ### Structural landmarks and metadata
 
@@ -111,7 +111,7 @@ A report is an object with a `metadata` object and a nonempty `tape` object. Key
 | `metadata.creator` | Creator string, normally `LTO Squiz`. |
 | `metadata.scanner` | Scanner/model description, or tape-drive manufacturer and model. |
 | `metadata.schemaversion` | Report schema label, currently `1.0`. |
-| `metadata.softwareversion` | Producing application version, `1.0.4` for this release. Omitted by library callers that do not supply it. |
+| `metadata.softwareversion` | Producing application version, `1.0.5` for this release. Omitted by library callers that do not supply it. |
 | `metadata.eventid` | UUID generated internally for this report event. Use this for request idempotency. |
 | `metadata.scantimestamp` | JSON integer: report creation time in UTC Unix epoch seconds. No milliseconds, ISO string or local timezone conversion. |
 | `metadata.transport` | `rfid`, `scsi` or `unknown`. This is the acquisition path, not the drive's SAS/FC/iSCSI connection type. |
@@ -131,7 +131,7 @@ Only fields with available data are emitted. Empty sections and unavailable opti
 | `tape.ltogeneration` | Decoded LTO generation; not inferred solely from CM capacity/type. |
 | `tape.manufacturedate` | Recorded date as `YYYYMMDD` text. |
 | `tape.usagecount` | Supported thread/load counter, normally a decimal string; not the number of RFID scans. |
-| `tape.cm.chipid` | Verified RF-order chip ID when available. Optional for logical MAM inputs. |
+| `tape.cm.chipid` | Required. Eight uppercase hexadecimal characters in RF byte order. |
 | `tape.cm.type` | Numeric transponder type 1, 2 or 3 when available. Not LTO generation. |
 | `tape.cm.bytecount`, `tape.cm.nominalcapacitybytes`, `tape.cm.availablebytes` | Available cartridge-memory sizes; not tape storage capacity. |
 | `tape.cm.usagecountsource` | `CM cartridge-status thread count` or `MAM 0x0003 load count`, identifying the supplied counter. |
@@ -139,15 +139,13 @@ Only fields with available data are emitted. Empty sections and unavailable opti
 | `usage` | Array of available recorded mount snapshots or recent-drive identities. |
 | `usage[].drive.manufacturer`, `usage[].drive.id` | Drive identity recorded on the cartridge. The ID is not guaranteed to be a drive serial number. |
 | `usage[].stats` | Supported raw snapshot counters, including thread count, data sets read/written, retries, unrecovered errors and suspended writes. Missing raw pages mean absent stats, not zero stats. |
-| `usage[].mountsago` | Logical MAM recent-load offset when supplied; preserves gaps. No mount dates are invented. |
 | `tape.activity` | Available lifetime/last-mount transferred-byte counters, after drive compression; not a count of unique files or logical file sizes. |
 | `tape.capacity` | Capacity for a directly decoded single attribute map. |
-| `tape.partitions[]` | Partition-specific data from the complete-report creator's logical MAM path, including actual partition number, capacity and available coherency information. |
 | `health`, `media`, `drive` | Supported health/media/initializing-drive information recorded in cartridge data. These do not describe the currently connected host hardware. |
 
 Partition capacity fields include `maximumbytes`, `remainingbytes` and `usedbytes`. MiB measurements are converted to bytes; used capacity is derived only when remaining does not exceed maximum. They are not necessarily whole-cartridge capacity or logical file-size totals. Do not sum cumulative usage snapshots to calculate lifetime totals.
 
-Logical MAM can provide four recent-drive identities without the richer raw RFID mount-statistics pages. The common creator does not invent the missing counters. File counts, file types and individual file dates are not inferred; these need a tape index or catalogue.
+Raw CM supplies the available mount statistics. File counts, file types and individual file dates require a tape index or catalogue.
 
 Host device paths, current drive serial/revision, changer identities, robot/slot addresses, external barcode enrichment and drive-dependent vendor naming are not report fields. The old `source` and `vendor` enrichment sections are removed.
 
@@ -272,12 +270,15 @@ Return HTTP 200 with `Content-Type: application/json`, UTF-8 JSON and `Cache-Con
   "tapes": [
     {
       "uuid": "a500fbe9-57be-43ed-8662-9ed748d2e8bd",
+      "cmid": "00ABC123",
       "manufacturer": "FUJIFILM",
       "manufacturedate": "20240315",
+      "ltogeneration": 6,
       "barcode": "EX0001L9"
     },
     {
       "uuid": "cd041379-e88e-405e-8b53-f6a8a9206449",
+      "cmid": "ABCD0012",
       "manufacturer": "HP",
       "manufacturedate": "20180907"
     }
@@ -290,7 +291,9 @@ Return HTTP 200 with `Content-Type: application/json`, UTF-8 JSON and `Cache-Con
 | `success` | Required boolean, true for a successful list. |
 | `tapes` | Required array. Return `{"success":true,"tapes":[]}` when the user has no unassigned tapes. |
 | `tapes[].uuid` | Required nonzero server-generated tape UUID in canonical lowercase text. Use it as the selection key across pages. CMID, scan event UUID and entity UUIDs have different meanings. |
-| `tapes[].manufacturer` | Manufacturer from `tape.manufacturer`, when known. |
+| `tapes[].cmid` | Required string from the uploaded tape.cm.chipid. Exactly eight uppercase hexadecimal characters in RF byte order, including leading zeros. A missing or malformed value invalidates the entire list. |
+| `tapes[].manufacturer` | Optional. Return `tape.manufacturer` whenever available. Preserve the existing manufacturer, manufacture date and barcode when adding CM-ID. |
+| `tapes[].ltogeneration` | Optional positive integer from `tape.ltogeneration`. For example, return `6` for LTO-6. Omit when unknown. |
 | `tapes[].manufacturedate` | Valid calendar date from `tape.manufacturedate` as eight digits `YYYYMMDD`. Preserve the date without a time zone. |
 | `tapes[].barcode` | One text value, preserving case and leading zeros. Prefer the validated `tape.app.squiz.barcode`, then `barcode.value` from CM. Omit when neither is available. |
 | `nextcursor` | Nonempty opaque string present only when another page is available. Omit on the last page. |
@@ -333,7 +336,7 @@ The client retains selected tape UUIDs across pages. A future assignment request
 | `tape.squiz` | `tape.app.squiz`. |
 | Generic root `application` | Supported standard non-LTFS fields directly under `tape.app`. |
 | Host/library `source` and drive-dependent `vendor` | Removed; do not require these fields. |
-| Mandatory RFID CMID/type for every source | Optional when not exposed by logical SCSI MAM. Never synthesize them. |
+| Missing CMID | Reject the report. Never synthesize chip identity. |
 | HTTP status alone; response body ignored | HTTP 2xx plus a valid JSON acknowledgement with `success: true`. |
 
 This specification describes an interface; it does not deploy a receiving service. See [libsquiz](libsquiz/README.md), [CLI usage](cli.md) and the [desktop guide](docs/wiki/Desktop-Client.md).

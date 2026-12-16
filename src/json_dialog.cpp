@@ -13,6 +13,7 @@
 #include "property_grid_style.h"
 #include "dialog_style.h"
 #include <filesystem>
+#include <map>
 #include "json_dialog.h"
 #include <squiz/report.hpp>
 #include "json_grid.h"
@@ -20,6 +21,7 @@
 #include "settings_dialog.h"
 #include "app_service.h"
 #include "app_resources.h"
+#include "menu_icons.h"
 #include "tray_commands.h"
 #include <algorithm>
 #include <memory>
@@ -61,32 +63,6 @@ CString field_description(const std::string& key) {
     for (const auto& field:field_texts) if (key==field.key) return resource_text(field.description);
     return resource_text(!key.empty() && key[0]=='[' ? IDS_FIELD_ITEM : IDS_FIELD_UNKNOWN);
 }
-class ManufacturerProperty final : public CMFCPropertyGridProperty {
-    UINT icon_id_;
-public:
-    ManufacturerProperty(const CString& label,const CString& value,const CString& description,UINT icon_id)
-        :CMFCPropertyGridProperty(label,COleVariant(value),description),icon_id_(icon_id) {
-        AllowEdit(FALSE); SetData(icon_id);
-    }
-    void OnDrawValue(CDC* dc,CRect rect) override {
-        const UINT dpi=GetDpiForWindow(m_pWndList->GetSafeHwnd());
-        const int size=std::max(1,std::min(MulDiv(16,dpi,96),rect.Height()-2));
-        const int padding=MulDiv(3,dpi,96),reserve=size+padding;
-        const auto icon=static_cast<HICON>(LoadImageW(AfxGetInstanceHandle(),MAKEINTRESOURCEW(icon_id_),IMAGE_ICON,size,size,LR_SHARED));
-        if (!icon || rect.Width()<reserve+padding) { CMFCPropertyGridProperty::OnDrawValue(dc,rect); return; }
-        const auto original=rect;
-        rect.left+=reserve;
-        CMFCPropertyGridProperty::OnDrawValue(dc,rect);
-        // Paint just the reserved icon cell; the native grid draws the value,
-        // selection, truncation and accessibility text using its usual path.
-        CRect cell=original; cell.top++; cell.right=rect.left;
-        COLORREF background=m_pWndList->GetBkColor();
-        dc->FillSolidRect(cell,background);
-        const int saved=dc->SaveDC(); dc->IntersectClipRect(original);
-        DrawIconEx(dc->GetSafeHdc(),original.left+padding,original.top+(original.Height()-size)/2,icon,size,size,0,nullptr,DI_NORMAL);
-        dc->RestoreDC(saved);
-    }
-};
 CMFCPropertyGridProperty* make_property(const JsonGridNode& node,const CString& label={},const CString& description={}) {
     const auto display_label=label.IsEmpty()?field_label(node.name):label;
     const auto display_description=description.IsEmpty()?field_description(node.name):description;
@@ -121,17 +97,19 @@ struct QuietTabSelection {
 class JsonDialog;
 bool detach_page(JsonDialog&,size_t,CPoint);
 class ScanTabs final : public CMFCTabCtrl {
-    int dragged_tab_=-1;
+    HWND dragged_tab_{};
     CPoint drag_start_;
 public:
+    void OnShowTabDocumentsMenu(CPoint point) override;
     afx_msg void OnLButtonDown(UINT flags,CPoint point) {
         const int index=GetTabFromPoint(point);
+        const HWND grid=index>=0?GetTabWnd(index)->GetSafeHwnd():nullptr;
         CMFCTabCtrl::OnLButtonDown(flags,point);
-        dragged_tab_=index; drag_start_=point;
-        if (dragged_tab_>=0 && GetCapture()!=this) SetCapture();
+        dragged_tab_=grid; drag_start_=point;
+        if (dragged_tab_ && GetCapture()!=this) SetCapture();
     }
     afx_msg void OnMouseMove(UINT flags,CPoint point) {
-        if (dragged_tab_>=0 && (flags&MK_LBUTTON)) {
+        if (dragged_tab_ && (flags&MK_LBUTTON)) {
             CRect strip; GetTabsRect(strip);
             SetCursor(LoadCursor(nullptr,strip.PtInRect(point)?IDC_ARROW:IDC_SIZEALL));
             return; // MFC's hover tracking otherwise releases capture over the grid.
@@ -139,17 +117,17 @@ public:
         CMFCTabCtrl::OnMouseMove(flags,point);
     }
     afx_msg void OnLButtonUp(UINT flags,CPoint point) {
-        const int index=dragged_tab_; const auto start=drag_start_; dragged_tab_=-1;
+        const HWND grid=dragged_tab_; const auto start=drag_start_; dragged_tab_=nullptr;
         CRect strip; GetTabsRect(strip);
         CMFCTabCtrl::OnLButtonUp(flags,point);
         if (GetCapture()==this) ReleaseCapture();
-        if (index>=0 && !strip.PtInRect(point) &&
+        if (grid && !strip.PtInRect(point) &&
             (abs(point.x-start.x)>=GetSystemMetrics(SM_CXDRAG) || abs(point.y-start.y)>=GetSystemMetrics(SM_CYDRAG))) {
             ClientToScreen(&point);
-            GetParent()->PostMessage(tear_off_message,index,MAKELPARAM(point.x,point.y));
+            GetParent()->PostMessage(tear_off_message,reinterpret_cast<WPARAM>(grid),MAKELPARAM(point.x,point.y));
         }
     }
-    afx_msg void OnCaptureChanged(CWnd* window) { if (window!=this) dragged_tab_=-1; CMFCTabCtrl::OnCaptureChanged(window); }
+    afx_msg void OnCaptureChanged(CWnd* window) { if (window!=this) dragged_tab_=nullptr; CMFCTabCtrl::OnCaptureChanged(window); }
     DECLARE_MESSAGE_MAP()
 };
 BEGIN_MESSAGE_MAP(ScanTabs,CMFCTabCtrl)
@@ -160,7 +138,12 @@ BEGIN_MESSAGE_MAP(ScanTabs,CMFCTabCtrl)
 END_MESSAGE_MAP()
 class JsonDialog final : public CDialogEx {
     friend bool detach_page(JsonDialog&,size_t,CPoint);
+    friend class ScanTabs;
     bool floating_;
+    bool moving_{},over_strip_{};
+    CRect move_origin_;
+    JsonDialog* dock_target(CPoint point);
+    void dock(CPoint point);
     struct Page {
         std::string chip_id;
         std::unique_ptr<CMFCPropertyGridCtrl> grid;
@@ -169,6 +152,7 @@ class JsonDialog final : public CDialogEx {
         bool has_report{};
         bool previous_report{};
         ScanProgress progress{0,ScanStage::complete,100,{}};
+        unsigned generation{};
     };
     // MFC tab metadata must be destroyed before the page CWnd objects.
     std::vector<Page> pages_;
@@ -176,12 +160,34 @@ class JsonDialog final : public CDialogEx {
     std::optional<Activity> activity_;
     CImageList badge_images_;
     ScanTabs tabs_;
+    MenuIcons menu_icons_;
     HWND owner_;
     bool compact_{};
     int expanded_height_{};
+    // MFC promotes overflowing tabs automatically. A page's grid remains
+    // stable even when the visual order changes during tab activation.
+    int tab_index(const Page& page) const {
+        return tabs_.GetTabFromHwnd(page.grid->GetSafeHwnd());
+    }
+    int page_index(int tab) const {
+        if (tab<0 || tab>=tabs_.GetTabsNum()) return -1;
+        const auto* grid=tabs_.GetTabWnd(tab);
+        for (size_t i=0;i<pages_.size();++i)
+            if (pages_[i].grid.get()==grid) return static_cast<int>(i);
+        return -1;
+    }
+    void promote(const Page& page) {
+        tabs_.SetActiveTab(tab_index(page));
+        const int index=tab_index(page);
+        if (index>0) tabs_.MoveTab(index,0);
+        tabs_.SetActiveTab(0);
+        layout();
+        refresh_progress();
+        page.grid->SetFocus();
+    }
     void refresh_progress() {
         if (floating_) return; // Progress belongs to the tab host, never a torn page.
-        const int active=tabs_.GetActiveTab();
+        const int active=page_index(tabs_.GetActiveTab());
         if (!activity_ && (active<0 || static_cast<size_t>(active)>=pages_.size())) return;
         const auto* page=active>=0 && static_cast<size_t>(active)<pages_.size()?&pages_[active]:nullptr;
         const auto& progress=activity_?activity_->progress:page->progress;
@@ -228,11 +234,25 @@ class JsonDialog final : public CDialogEx {
         CString detail=status;
         if (!progress.detail.empty()) detail+=L"\r\n"+CString(progress.detail.c_str());
         update_title();
-        progress_tip_.UpdateTipText(detail,GetDlgItem(IDC_SCAN_STATUS));
+        if(progress_tip_.GetSafeHwnd() && detail!=progress_detail_){
+            progress_detail_=detail;
+            auto tool=status_tool();
+            progress_tip_.SendMessage(TTM_UPDATETIPTEXTW,0,reinterpret_cast<LPARAM>(&tool));
+        }
     }
+    CString progress_detail_;
     CToolTipCtrl progress_tip_;
+    /// Subclass the static directly so hover also works in a nested dialog loop.
+    TOOLINFOW status_tool(){
+        TOOLINFOW tool{sizeof(tool)};
+        tool.uFlags=TTF_IDISHWND|TTF_SUBCLASS;
+        tool.hwnd=GetSafeHwnd();
+        tool.uId=reinterpret_cast<UINT_PTR>(GetDlgItem(IDC_SCAN_STATUS)->GetSafeHwnd());
+        tool.lpszText=const_cast<LPWSTR>(progress_detail_.GetString());
+        return tool;
+    }
     void update_title() {
-        const int active=floating_?0:tabs_.GetActiveTab();
+        const int active=floating_?0:page_index(tabs_.GetActiveTab());
         if (active<0 || static_cast<size_t>(active)>=pages_.size()) return;
         CString title=dialog_string(IDS_SCAN_TITLE);
         if (floating_) title.Format(dialog_string(IDS_CM_TITLE),wide(pages_[active].chip_id).c_str());
@@ -253,12 +273,29 @@ public:
         CDialogEx::OnInitDialog();
         ModifyStyleEx(0,WS_EX_APPWINDOW);
         initialize_dialog_style(*this,IDD_JSON_REPORT);
+        menu_icons_.initialize(GetSafeHwnd());
+        if(auto* bar=GetMenu()){
+            const auto menu=bar->GetSafeHmenu();
+            menu_icons_.set(menu,0,MenuGlyph::view,true);
+            menu_icons_.set(menu,1,MenuGlyph::options,true);
+            menu_icons_.set(menu,2,MenuGlyph::help,true);
+            menu_icons_.set(::GetSubMenu(menu,0),ID_SCAN_DETACH,MenuGlyph::detach);
+            menu_icons_.set(::GetSubMenu(menu,1),ID_OPTIONS_FIND_SCANNER,MenuGlyph::find);
+            menu_icons_.set(::GetSubMenu(menu,1),ID_OPTIONS_CM_UPDATES,MenuGlyph::update);
+            menu_icons_.set(::GetSubMenu(menu,2),ID_HELP_ABOUT,MenuGlyph::about);
+            DrawMenuBar();
+        }
         // The themed Windows progress renderer ignores custom bar colours.
         // Keep the native control, but let it honour our operation palette.
         if (auto* bar=GetDlgItem(IDC_SCAN_PROGRESS)) SetWindowTheme(bar->GetSafeHwnd(),L"",L"");
-        progress_tip_.Create(this,TTS_ALWAYSTIP|TTS_NOPREFIX);
-        progress_tip_.SetMaxTipWidth(600);
-        progress_tip_.AddTool(GetDlgItem(IDC_SCAN_STATUS),L" ");
+        if(!floating_ && progress_tip_.Create(this,TTS_ALWAYSTIP|TTS_NOPREFIX|TTS_BALLOON)){
+            progress_tip_.SetMaxTipWidth(MulDiv(460,GetDpiForWindow(GetSafeHwnd()),96));
+            progress_tip_.SetDelayTime(TTDT_INITIAL,400);
+            progress_tip_.SetDelayTime(TTDT_AUTOPOP,30000);
+            auto tool=status_tool();
+            progress_tip_.SendMessage(TTM_ADDTOOLW,0,reinterpret_cast<LPARAM>(&tool));
+            progress_tip_.Activate(TRUE);
+        }
         if (floating_) {
             if (auto* menu=GetMenu()) { menu->DeleteMenu(0,MF_BYPOSITION); DrawMenuBar(); }
             GetDlgItem(IDC_SCAN_PROGRESS)->ShowWindow(SW_HIDE);
@@ -296,10 +333,11 @@ public:
             if (!floating_) tabs_.AddTab(pages_.back().grid.get(),wide(chip_id).c_str(),ltfs?0:static_cast<UINT>(-1),FALSE);
         }
         pages_[index].ltfs=ltfs;
+        pages_[index].generation=json_grid_generation(nodes);
         pages_[index].manufacturer_icon=tape_manufacturer_icon_id(nodes);
         pages_[index].has_report=!pending;
         pages_[index].previous_report=false;
-        if (!floating_) tabs_.SetTabIcon(static_cast<int>(index),ltfs?0:static_cast<UINT>(-1));
+        if (!floating_) tabs_.SetTabIcon(tab_index(pages_[index]),ltfs?0:static_cast<UINT>(-1));
         auto& grid=*pages_[index].grid; grid.SetRedraw(FALSE); grid.RemoveAll();
         try { for (const auto& node:nodes) grid.AddProperty(make_property(node)); }
         catch (...) { grid.SetRedraw(TRUE); throw; }
@@ -310,7 +348,7 @@ public:
             if (section->GetName()==field_label("usage")) for (int j=0;j<section->GetSubItemsCount();++j) section->GetSubItem(j)->Expand(FALSE);
         }
         if (grid.GetPropertyCount()) grid.SetCurSel(grid.GetProperty(0));
-        if (!floating_ && select) { tabs_.SetActiveTab(static_cast<int>(index)); tabs_.EnsureVisible(static_cast<int>(index)); }
+        if (!floating_ && select) tabs_.SetActiveTab(tab_index(pages_[index]));
         layout(); grid.SetRedraw(TRUE); grid.RedrawWindow(); update_title();
         refresh_progress(); ShowWindow(SW_SHOWNOACTIVATE); return true;
     }
@@ -322,7 +360,7 @@ public:
             if (!existed) page.has_report=false;
             page.previous_report=page.has_report;
             page.progress={sequence,ScanStage::reading,-1,{}};
-            if (!floating_) { const int index=static_cast<int>(&page-pages_.data()); tabs_.SetActiveTab(index); tabs_.EnsureVisible(index); }
+            if (!floating_) tabs_.SetActiveTab(tab_index(page));
             refresh_progress(); ShowWindow(SW_SHOWNOACTIVATE); return true;
         }
         return false;
@@ -368,12 +406,11 @@ public:
         return false;
     }
     BOOL PreTranslateMessage(MSG* message) override {
-        if (progress_tip_.GetSafeHwnd()) progress_tip_.RelayEvent(message);
         if (!floating_ && message->message==WM_KEYDOWN && message->wParam==VK_TAB && (GetKeyState(VK_CONTROL)&0x8000) && !pages_.empty()) {
             const int count=static_cast<int>(pages_.size());
             const int step=(GetKeyState(VK_SHIFT)&0x8000)?-1:1;
             const int next=(tabs_.GetActiveTab()+count+step)%count;
-            tabs_.SetActiveTab(next); tabs_.EnsureVisible(next); pages_[next].grid->SetFocus(); refresh_progress(); return TRUE;
+            tabs_.SetActiveTab(next); tabs_.GetTabWnd(tabs_.GetActiveTab())->SetFocus(); refresh_progress(); return TRUE;
         }
         return CDialogEx::PreTranslateMessage(message);
     }
@@ -385,33 +422,73 @@ public:
     }
     afx_msg void OnClose() { DestroyWindow(); }
     afx_msg void OnAbout() { show_about_dialog(GetSafeHwnd(),AfxGetInstanceHandle()); }
+    bool offer_enable_{};
     void refresh_cm_menu(CMenu* menu) {
-        if(!menu)return;
+        if(!menu || menu->GetMenuState(ID_OPTIONS_CM_UPDATES,MF_BYCOMMAND)==UINT(-1))return;
         const bool available=::IsWindow(owner_)!=FALSE;
         const bool enabled=available && ::SendMessageW(owner_,query_cm_updates_message,0,0)!=0;
-        menu->ModifyMenu(ID_OPTIONS_CM_UPDATES,MF_BYCOMMAND|MF_STRING,ID_OPTIONS_CM_UPDATES,dialog_string(IDS_CM_UPDATE_MENU));
-        menu->CheckMenuItem(ID_OPTIONS_CM_UPDATES,MF_BYCOMMAND|(enabled?MF_CHECKED:MF_UNCHECKED));
+        offer_enable_=available && !enabled;
+        CString label=dialog_string(enabled?IDS_CM_DISABLE:IDS_CM_ENABLE);
+        MENUITEMINFOW text{sizeof(text)};
+        text.fMask=MIIM_STRING;text.dwTypeData=label.GetBuffer();
+        ::SetMenuItemInfoW(menu->GetSafeHmenu(),ID_OPTIONS_CM_UPDATES,FALSE,&text);
+        label.ReleaseBuffer();
         menu->EnableMenuItem(ID_OPTIONS_CM_UPDATES,MF_BYCOMMAND|(available?MF_ENABLED:MF_GRAYED));
     }
     afx_msg void OnFindScanner() {
         if(::IsWindow(owner_))::PostMessageW(owner_,find_scanner_message,0,0);
     }
     afx_msg void OnCmUpdates() {
-        if(::IsWindow(owner_))::SendMessageW(owner_,toggle_cm_updates_message,0,0);
+        if(::IsWindow(owner_))::SendMessageW(owner_,set_cm_updates_message,offer_enable_?1:0,0);
         refresh_cm_menu(GetMenu());
     }
     afx_msg void OnInitMenuPopup(CMenu* menu,UINT index,BOOL system) {
         CDialogEx::OnInitMenuPopup(menu,index,system);
         if(!system)refresh_cm_menu(menu);
     }
-    afx_msg LRESULT OnTearOff(WPARAM index,LPARAM coordinates) {
+    afx_msg LRESULT OnTearOff(WPARAM grid,LPARAM coordinates) {
+        const int index=page_index(tabs_.GetTabFromHwnd(reinterpret_cast<HWND>(grid)));
         detach_page(*this,static_cast<size_t>(index),CPoint(static_cast<short>(LOWORD(coordinates)),static_cast<short>(HIWORD(coordinates)))); return 0;
     }
-    afx_msg void OnDetach() { CPoint point; GetCursorPos(&point); if (!floating_) detach_page(*this,static_cast<size_t>(tabs_.GetActiveTab()),point); }
+    afx_msg void OnDetach() { CPoint point; GetCursorPos(&point); if (!floating_) detach_page(*this,static_cast<size_t>(page_index(tabs_.GetActiveTab())),point); }
     afx_msg LRESULT OnTabChanged(WPARAM,LPARAM) {
-        update_title(); const int active=floating_?0:tabs_.GetActiveTab();
+        update_title(); const int active=floating_?0:page_index(tabs_.GetActiveTab());
         if (active>=0 && static_cast<size_t>(active)<pages_.size()) size_grid_name_column(*this,*pages_[active].grid);
         refresh_progress();
+        return 0;
+    }
+    afx_msg LRESULT OnEnterMove(WPARAM,LPARAM) {
+        moving_=over_strip_=false;
+        GetWindowRect(move_origin_);
+        return Default();
+    }
+    afx_msg void OnMoving(UINT side,LPRECT rect) {
+        CDialogEx::OnMoving(side,rect);
+        if (!floating_) return;
+        moving_=true;
+        CPoint point;
+        const bool over=::GetCursorPos(&point) && dock_target(point);
+        if (over!=over_strip_) {
+            over_strip_=over;
+            if (over) SetWindowText(dialog_string(IDS_RETURN_TO_TABS));
+            else update_title();
+        }
+    }
+    afx_msg LRESULT OnExitMove(WPARAM,LPARAM) {
+        const auto result=Default();
+        if (!moving_) return result;
+        moving_=false;
+        if (over_strip_) update_title();
+        CRect end; GetWindowRect(end);
+        CPoint point;
+        // Escape restores the initial rectangle. Wait until Windows has
+        // finished moving the frame before transferring its child grid.
+        if (end!=move_origin_ && ::GetCursorPos(&point) && dock_target(point))
+            PostMessage(json_dock_message,point.x,point.y);
+        return result;
+    }
+    afx_msg LRESULT OnDock(WPARAM x,LPARAM y) {
+        dock(CPoint(static_cast<int>(x),static_cast<int>(y)));
         return 0;
     }
     afx_msg void OnSize(UINT type,int width,int height) { CDialogEx::OnSize(type,width,height); layout(); }
@@ -428,7 +505,7 @@ public:
         if (pages_.empty() && !compact_ && IsWindowVisible()) {
             expanded_height_=window.Height(); compact_=true;
             CRect strip; tabs_.GetTabsRect(strip);
-            const int height=2*y+std::max(metrics.Height(),strip.Height())+2*gap+2*metrics.Height()+window.Height()-client.Height();
+            const int height=y+layout_resize_grip(*this,y)+std::max(metrics.Height(),strip.Height())+2*gap+2*metrics.Height()+window.Height()-client.Height();
             SetWindowPos(nullptr,0,0,window.Width(),height,SWP_NOMOVE|SWP_NOZORDER|SWP_NOACTIVATE);
             GetClientRect(client);
         } else if (!pages_.empty() && compact_) {
@@ -436,7 +513,7 @@ public:
             SetWindowPos(nullptr,0,0,window.Width(),expanded_height_,SWP_NOMOVE|SWP_NOZORDER|SWP_NOACTIVATE);
             GetClientRect(client);
         }
-        const int top=std::max<int>(y,client.bottom-y-metrics.Height());
+        const int top=std::max<int>(y,client.bottom-layout_resize_grip(*this,y)-metrics.Height());
         const int button_left=std::max<int>(x,client.right-x-metrics.Width());
         const int footer_width=std::max(1,button_left-gap-x);
         if (auto* button=GetDlgItem(IDCANCEL)) button->MoveWindow(button_left,top,metrics.Width(),metrics.Height());
@@ -453,6 +530,10 @@ public:
     DECLARE_MESSAGE_MAP()
 };
 BEGIN_MESSAGE_MAP(JsonDialog,CDialogEx)
+    ON_MESSAGE(WM_ENTERSIZEMOVE, &JsonDialog::OnEnterMove)
+    ON_WM_MOVING()
+    ON_MESSAGE(WM_EXITSIZEMOVE, &JsonDialog::OnExitMove)
+    ON_MESSAGE(json_dock_message, &JsonDialog::OnDock)
     ON_COMMAND(ID_SCAN_DETACH, &JsonDialog::OnDetach)
     ON_MESSAGE(tear_off_message, &JsonDialog::OnTearOff)
     ON_COMMAND(ID_HELP_ABOUT, &JsonDialog::OnAbout)
@@ -464,6 +545,42 @@ BEGIN_MESSAGE_MAP(JsonDialog,CDialogEx)
     ON_WM_SIZE()
     ON_WM_GETMINMAXINFO()
 END_MESSAGE_MAP()
+void ScanTabs::OnShowTabDocumentsMenu(CPoint point) {
+    auto& host=*static_cast<JsonDialog*>(GetParent());
+    // TrackPopupMenu pumps messages, so snapshot IDs rather than page pointers.
+    std::map<unsigned,std::vector<std::string>> groups;
+    for (const auto& page:host.pages_) groups[page.generation].push_back(page.chip_id);
+    CMenu menu;
+    if (groups.empty() || !menu.CreatePopupMenu()) return;
+    std::vector<std::string> commands;
+    const int active=host.page_index(GetActiveTab());
+    for (auto& [generation,ids]:groups) {
+        CMenu submenu;
+        if (!submenu.CreatePopupMenu()) return;
+        std::sort(ids.begin(),ids.end());
+        for (const auto& id:ids) {
+            CString label(wide(id).c_str());
+            label.Replace(L"&",L"&&");
+            commands.push_back(id);
+            const bool checked=active>=0 && host.pages_[active].chip_id==id;
+            if (!submenu.AppendMenu(MF_STRING|(checked?MF_CHECKED:0),commands.size(),label)) return;
+            host.menu_icons_.last(submenu.GetSafeHmenu(),MenuGlyph::chip);
+        }
+        CString title;
+        if (generation) title.Format(L"LTO-%u",generation);
+        else title=dialog_string(IDS_GENERATION_UNKNOWN);
+        if (!menu.AppendMenu(MF_POPUP,reinterpret_cast<UINT_PTR>(submenu.GetSafeHmenu()),title)) return;
+        host.menu_icons_.last(menu.GetSafeHmenu(),MenuGlyph::inventory);
+        submenu.Detach(); // The parent menu owns the submenu.
+    }
+    const UINT command=::TrackPopupMenu(menu.GetSafeHmenu(),TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTBUTTON,
+        point.x,point.y,0,host.GetSafeHwnd(),nullptr);
+    if (!command || command>commands.size() || !GetSafeHwnd()) return;
+    for (const auto& page:host.pages_) if (page.chip_id==commands[command-1]) {
+        host.promote(page);
+        break;
+    }
+}
 class AboutDialog final : public CDialogEx {
     CMFCPropertyGridCtrl grid_;
 public:
@@ -487,8 +604,39 @@ public:
     }
 };
 std::vector<std::unique_ptr<JsonDialog>> scan_windows;
+JsonDialog* JsonDialog::dock_target(CPoint point) {
+    if (!floating_ || pages_.size()!=1) return nullptr;
+    for (const auto& host:scan_windows) {
+        if (host->floating_ || !host->GetSafeHwnd() || !host->IsWindowVisible() || host->IsIconic()) continue;
+        CRect area,strip;
+        host->tabs_.GetClientRect(area);
+        host->tabs_.GetTabsRect(strip);
+        if (!host->pages_.empty()) area.bottom=strip.bottom;
+        host->tabs_.ClientToScreen(area);
+        if (area.PtInRect(point) && !host->has_chip(pages_.front().chip_id)) return host.get();
+    }
+    return nullptr;
+}
+void JsonDialog::dock(CPoint point) {
+    auto* host=dock_target(point);
+    if (!host) return;
+    host->pages_.reserve(host->pages_.size()+1);
+    auto& grid=*pages_.front().grid;
+    if (!grid.SetParent(&host->tabs_)) return;
+    grid.SetFont(host->GetFont());
+    host->pages_.push_back(std::move(pages_.front()));
+    pages_.clear();
+    const auto& page=host->pages_.back();
+    host->tabs_.AddTab(&grid,wide(page.chip_id).c_str(),page.ltfs?0:static_cast<UINT>(-1),FALSE);
+    host->layout();
+    host->SetForegroundWindow();
+    host->promote(page);
+    DestroyWindow();
+}
 bool detach_page(JsonDialog& source,size_t index,CPoint point) {
     if (source.floating_ || index>=source.pages_.size()) return false;
+    const int tab=source.tab_index(source.pages_[index]);
+    if (tab<0) return false;
     auto dialog=std::make_unique<JsonDialog>(source.owner_,true);
     if (!dialog->Create(IDD_JSON_REPORT,source.owner_?CWnd::FromHandle(source.owner_):nullptr)) return false;
     // A null MFC parent otherwise falls back to the active results window.
@@ -499,7 +647,7 @@ bool detach_page(JsonDialog& source,size_t index,CPoint point) {
     auto page=std::move(source.pages_[index]);
     if (!source.activity_) source.activity_=JsonDialog::Activity{page.chip_id,page.progress,page.has_report,page.previous_report};
     source.pages_.erase(source.pages_.begin()+index);
-    source.tabs_.RemoveTab(static_cast<int>(index));
+    source.tabs_.RemoveTab(tab);
     page.grid->SetParent(dialog.get());
     // The original dialog owns its resource font and can now be destroyed.
     page.grid->SetFont(dialog->GetFont()); page.grid->ShowWindow(SW_SHOW);

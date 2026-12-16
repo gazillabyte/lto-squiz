@@ -2,7 +2,9 @@
 
 ## Find your reports
 
-Right-click the tray icon and choose **Open reports folder**. The folder is:
+Right-click the tray icon and choose **Saved reports**. Screen 105 groups files by manufacturer. Click a heading to group by that column, or click it again to reverse the group order. Double-click a report to add it to the tab window. To open several, use Ctrl or Shift to select rows, then right-click the selection and choose **Add to tabs**. The **Add to tabs** button does the same thing. The browser stays open until you close it. The browser includes legacy JSON reports and counts unreadable files as skipped.
+
+The reports directory is
 
 ```text
 %LOCALAPPDATA%\GazillaByte\LTO Squiz
@@ -12,7 +14,7 @@ Each desktop RFID read creates `<CMChipID>.squiz`, such as the synthetic filenam
 
 A later successful read of the same chip replaces that file. This folder is a current report per chip, not an append-only scan archive. A failed or incomplete read leaves the previous successful report intact. Copy reports elsewhere if you need historical snapshots.
 
-CLI filenames use a library barcode when available, otherwise a serial/identity or event ID. CLI reports live in the configured `output_dir`. Hardware-specific unavailable fields are omitted.
+Every report requires `tape.cm.chipid` in RF byte order, formatted as eight uppercase hexadecimal characters. Each scan replaces the local `<CMID>.squiz` file for that chip and receives a distinct event UUID.
 
 ## Format and fields
 
@@ -51,7 +53,7 @@ Desktop and CLI reports share a first `metadata` object generated in libsquiz, i
 
 Standard non-LTFS application fields, such as attribute 0x0803, are decoded by name directly under `tape.app.usermediumtextlabel` and are not repeated under unknown. For LTFS, these fields remain under `tape.app.ltfs`. Invalid or unsupported application payloads remain raw. The desktop displays `scantimestamp`, `lastscantimestamp` and `dispatchtimestamp` in the local timezone with an offset; saved JSON and HTTP requests retain UTC epoch seconds. LTFS MAM date text has no timezone and is not converted.
 
-All clients call the same `CmDecoder::create_json(CmRead, ReportMetadata)` entry point. Host/library enrichment is removed. `parse_json()` performs a structural sanity check without depending on field order or validating every decoded value. CLI reports without a verified CMID use an event-UUID filename, not a library barcode.
+All clients call the same `CmDecoder::create_json(CmRead, ReportMetadata)` entry point. Host/library enrichment is removed. `parse_json()` performs a structural sanity check without depending on field order or validating every decoded value. The parser rejects missing or malformed CM IDs.
 
 ## Structural checks
 

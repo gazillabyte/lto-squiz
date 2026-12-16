@@ -14,7 +14,7 @@
 #include <vector>
 namespace squiz {
 /** @brief Read-only selection fields returned by the authenticated inventory service. */
-struct UnassignedTape { std::string uuid,manufacturer,manufacturedate,barcode; };
+struct UnassignedTape { std::string uuid,manufacturer,manufacturedate,barcode,cmid,generation; };
 struct InventoryRequest { std::string url,user,password,ca_bundle; };
 /** @brief Require HTTPS and a common origin when the two services share credentials. */
 void validate_inventory_url(const std::string& url,const std::string& upload_url);

@@ -16,7 +16,7 @@
 namespace squiz {
 namespace {
 constexpr UINT_PTR badge_subclass=0x53515A49;
-struct DialogBadge { HWND owner{}, badge{}; HFONT font{}; UINT dpi{}; };
+struct DialogBadge { HWND owner{}, badge{}; HFONT font{}; UINT dpi{}; int rightInset{}, centerY{}; };
 LRESULT CALLBACK badge_proc(HWND window,UINT message,WPARAM wparam,LPARAM lparam) {
     if (message==WM_NCHITTEST) return HTTRANSPARENT;
     if (message==WM_MOUSEACTIVATE) return MA_NOACTIVATE;
@@ -42,19 +42,29 @@ void position_badge(DialogBadge& state) {
         state.font=CreateFontW(-scale(13),0,0,0,FW_SEMIBOLD,FALSE,FALSE,FALSE,DEFAULT_CHARSET,
             OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH,L"Segoe UI");
         state.dpi=dpi;
+        state.rightInset=state.centerY=0;
+        auto region=CreateRoundRectRgn(0,0,scale(36)+1,scale(20)+1,scale(7),scale(7));
+        if(region && !SetWindowRgn(state.badge,region,FALSE))DeleteObject(region);
+        InvalidateRect(state.badge,nullptr,FALSE);
     }
     RECT owner{}; GetWindowRect(state.owner,&owner);
-    RECT buttons{};
-    int right=owner.right-GetSystemMetricsForDpi(SM_CXSIZE,dpi)-scale(12);
-    int middle=owner.top+GetSystemMetricsForDpi(SM_CYCAPTION,dpi)/2+GetSystemMetricsForDpi(SM_CYFRAME,dpi);
-    if (SUCCEEDED(DwmGetWindowAttribute(state.owner,DWMWA_CAPTION_BUTTON_BOUNDS,&buttons,sizeof(buttons))) && buttons.right>buttons.left) {
-        right=owner.left+buttons.left-scale(8);
-        middle=owner.top+(buttons.top+buttons.bottom)/2;
+    // DWM can report the previous frame's button coordinates during live resize.
+    // Measure the caption once per DPI and anchor to the current right edge.
+    if(!state.rightInset){
+        RECT buttons{};
+        const int inset=owner.right-owner.left;
+        if(SUCCEEDED(DwmGetWindowAttribute(state.owner,DWMWA_CAPTION_BUTTON_BOUNDS,&buttons,sizeof(buttons))) &&
+           buttons.right>buttons.left && buttons.bottom>buttons.top && abs(inset-buttons.right)<=scale(16)){
+            state.rightInset=inset-buttons.left+scale(8);
+            state.centerY=(buttons.top+buttons.bottom)/2;
+        }
     }
+    const int right=owner.right-(state.rightInset?state.rightInset:scale(62));
+    const int middle=owner.top+(state.centerY?state.centerY:
+        GetSystemMetricsForDpi(SM_CYCAPTION,dpi)/2+GetSystemMetricsForDpi(SM_CYFRAME,dpi));
     const int width=scale(36), height=scale(20);
-    SetWindowRgn(state.badge,CreateRoundRectRgn(0,0,width+1,height+1,scale(7),scale(7)),FALSE);
-    SetWindowPos(state.badge,HWND_TOP,right-width,middle-height/2,width,height,SWP_NOACTIVATE|SWP_SHOWWINDOW);
-    InvalidateRect(state.badge,nullptr,FALSE);
+    SetWindowPos(state.badge,nullptr,right-width,middle-height/2,width,height,
+                 SWP_NOACTIVATE|SWP_NOZORDER|SWP_SHOWWINDOW);
 }
 LRESULT CALLBACK owner_proc(HWND window,UINT message,WPARAM wparam,LPARAM lparam,UINT_PTR id,DWORD_PTR data) {
     auto* state=reinterpret_cast<DialogBadge*>(data);
@@ -64,7 +74,7 @@ LRESULT CALLBACK owner_proc(HWND window,UINT message,WPARAM wparam,LPARAM lparam
         return DefSubclassProc(window,message,wparam,lparam);
     }
     const auto result=DefSubclassProc(window,message,wparam,lparam);
-    if (message==WM_WINDOWPOSCHANGED || message==WM_SHOWWINDOW || message==WM_SIZE || message==WM_DPICHANGED)
+    if ((message==WM_WINDOWPOSCHANGED || message==WM_DPICHANGED || message==WM_EXITSIZEMOVE) && IsWindow(window))
         position_badge(*state);
     return result;
 }
@@ -106,11 +116,21 @@ void size_grid_name_column(CWnd& dialog,CMFCPropertyGridCtrl& grid) {
     item.cxy=std::min(column.Width(),client.Width()*2/5)+2;
     grid.GetHeaderCtrl().SetItem(0,&item);
 }
+int layout_resize_grip(CWnd& dialog,int margin) {
+    auto* grip=dialog.GetDlgItem(IDC_DIALOG_GRIP);
+    if(!grip)return margin;
+    CRect client;dialog.GetClientRect(client);
+    const auto dpi=GetDpiForWindow(dialog.GetSafeHwnd());
+    const int width=GetSystemMetricsForDpi(SM_CXVSCROLL,dpi);
+    const int height=GetSystemMetricsForDpi(SM_CYHSCROLL,dpi);
+    grip->MoveWindow(client.Width()-width,client.Height()-height,width,height);
+    return std::max(margin,height);
+}
 void layout_data_dialog(CWnd& dialog,CMFCPropertyGridCtrl& grid,UINT close_id) {
     CRect metrics(0,0,50,12), spacing(0,0,7,7), client;
     ::MapDialogRect(dialog.GetSafeHwnd(),&metrics); ::MapDialogRect(dialog.GetSafeHwnd(),&spacing); dialog.GetClientRect(client);
     const int x=spacing.Width(),y=spacing.Height();
-    const int button_top=std::max<int>(y,client.bottom-y-metrics.Height());
+    const int button_top=std::max<int>(y,client.bottom-layout_resize_grip(dialog,y)-metrics.Height());
     if (auto* close=dialog.GetDlgItem(close_id)) close->MoveWindow(std::max<int>(x,client.right-x-metrics.Width()),button_top,metrics.Width(),metrics.Height());
     if (grid.GetSafeHwnd()) grid.MoveWindow(x,y,std::max(1,client.Width()-2*x),std::max(1,button_top-2*y));
 }

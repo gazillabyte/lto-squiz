@@ -31,6 +31,8 @@ void activate_json_window(const std::string& filename);
 void collect_closed_json_windows();
 size_t json_window_count();
 size_t json_tab_count();
+/// Complete a title-bar drop on the UI thread. Parameters are screen X and Y.
+inline constexpr UINT json_dock_message=WM_APP+43;
 bool detach_json_tab(const std::string& chip_id,POINT position);
 void close_all_json_windows();
 bool translate_json_window_message(MSG*);

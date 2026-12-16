@@ -86,7 +86,7 @@ Library configurations add a changer path and `element` / `confirmed_mapping` fo
 
 ## Reports and HTTP
 
-Reports are `.squiz` files containing UTF-8 JSON. A verified CMID names `<CMID>.squiz`; otherwise each report uses `scan-<event UUID>.squiz`, preserving separate scans without using a library barcode as report identity.
+Every report requires `tape.cm.chipid` in RF byte order, formatted as eight uppercase hexadecimal characters. Each scan replaces the local `<CMID>.squiz` file for that chip and receives a distinct event UUID.
 
 An empty `http.url` disables scan uploads. For HTTPS, set the endpoint, user, password environment-variable name and optional CA bundle. Provision the secret in your environment/service manager, never in YAML or command-line arguments. Reports save before HTTP POST; TLS checks are enabled, redirects and automatic retries are disabled. Reports contain agreed `metadata` and cartridge-derived fields only. Host paths, current drive serial/revision, changer/slot fields, external barcode fallbacks and drive-dependent vendor enrichment have been removed. Operational hardware information remains in logs.
 
@@ -108,7 +108,7 @@ For full settings and build details see the [CLI reference](https://github.com/g
 
 ## Changes in 1.0.3
 
-Desktop and CLI call exactly the same `CmDecoder::create_json(CmRead, ReportMetadata)` method. `metadata` records scanner/model, schema/software version, an internally generated event UUID and UTC epoch creation time, transport and observed read/update/leader states. `cmupdated` and `leaderloaded` use true, false, unknown or inapplicable. Missing RFID-only CMIDs and raw mount statistics are not fabricated from logical MAM attributes.
+Desktop and CLI call exactly the same `CmDecoder::create_json(CmRead, ReportMetadata)` method. `metadata` records scanner/model, schema/software version, an internally generated event UUID and UTC epoch creation time, transport and observed read/update/leader states. `cmupdated` and `leaderloaded` use true, false, unknown or inapplicable. The CLI reads live cartridge memory on IBM ULT3580 drives using SCSI `READ BUFFER` (05h or 20h). It checks the header and requires a complete raw image. Unsupported drives and failed reads produce no report or upload.
 
 Application data uses `tape.app.ltfs`, `tape.app.squiz` and `tape.app.unknown`. Standard non-LTFS labels are decoded by name. Unknown application attributes retain their exact payload as hex for future decoder support. The shared parser checks basic report structure, independently of key order.
 
@@ -122,14 +122,14 @@ Endpoint replies are JSON acknowledgements: HTTP 2xx and `success: true` are bot
 
 Enter the full HTTPS list URL in the setup helper or set `http.unassigned_url` in the existing `http` section. For example, use `https://example.org/api/v1/tapes/unassigned` without a query string. Leave it blank to skip the lookup. It works with uploads disabled. Both services share `http.user`, `http.password_env` and `http.ca_bundle`. If both URLs are configured they must have the same HTTPS host and port.
 
-After all scans and uploads finish and the devices have been released, the CLI fetches the authenticated user's full unassigned inventory. This can include earlier uploads. The count and table go to standard output even without `--verbose`. Logs and diagnostics stay on standard error and in the optional log file. Missing values appear as `-`. An empty inventory prints only the zero count.
+After all scans and uploads finish and the devices have been released, the CLI fetches the authenticated user's full unassigned inventory. This can include earlier uploads. The count and table go to standard output even without `--verbose`. Logs and diagnostics stay on standard error and in the optional log file. Each tape requires a CM-ID and server UUID. Missing optional values appear as `-`. An empty inventory prints only the zero count.
 
 ```text
 Unassigned tapes: 2
-Tape UUID                             Manufacturer  Manufactured  Barcode
-------------------------------------  ------------  ------------  -------
-a500fbe9-57be-43ed-8662-9ed748d2e8bd  FUJIFILM      2024-03-15    EX0001L9
-cd041379-e88e-405e-8b53-f6a8a9206449  HP            2018-09-07    -
+CM-ID     Tape UUID                             Manufacturer  Manufactured  LTO Generation  Barcode
+--------  ------------------------------------  ------------  ------------  --------------  -------
+00ABC123  a500fbe9-57be-43ed-8662-9ed748d2e8bd  FUJIFILM      2024-03-15    LTO-9           EX0001L9
+ABCD0012  cd041379-e88e-405e-8b53-f6a8a9206449  HP            2018-09-07    -               -
 ```
 
 The lookup also runs after a scan or upload failure. Its result never replaces the scan exit code. If a page fails, the CLI warns and discards the incomplete list. Cancellation, setup mode and a blank list URL skip the query. Listing tapes does not assign them or modify cartridge memory.

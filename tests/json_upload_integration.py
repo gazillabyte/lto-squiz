@@ -27,16 +27,23 @@ def main():
             tape = {"uuid": "12345678-1234-4000-8000-123456789abc", "manufacturer": "Test", "manufacturedate": "20241101"}
             data = {"success": True, "tapes": [tape]}
             if self.path == "/list":
+                tape["cmid"] = "00ABC123"
+                tape["ltogeneration"] = 6
                 data["nextcursor"] = "next/+&="
             elif self.path == "/list?cursor=next%2F%2B%26%3D":
-                tape.update(uuid="22345678-1234-4000-8000-123456789abc", barcode="0001")
+                tape.update(cmid="ABCD0012", uuid="22345678-1234-4000-8000-123456789abc", barcode="0001")
             elif self.path == "/empty":
                 data["tapes"] = []
+            elif self.path == "/nocmid":
+                pass
+            elif self.path == "/badcmid":
+                tape["cmid"] = "XYZ12345"
             elif self.path == "/invalid":
                 tape["uuid"] = "bad"
             elif self.path == "/denied":
                 data["success"] = False
             elif self.path == "/duplicate":
+                tape["cmid"] = "00ABC123"
                 data["tapes"].append(tape)
             elif self.path == "/redirect":
                 self.send_response(302)
@@ -109,13 +116,13 @@ def main():
         try:
             listing = run("list", mode="inventory")
             assert listing["success"] and len(listing["tapes"]) == 2, listing
-            assert listing["tapes"][0][1:] == ["Test","20241101",""] and listing["tapes"][1][-1]=="0001"
+            assert listing["tapes"][0][1:] == ["00ABC123","Test","20241101","","6"] and listing["tapes"][1][-2:]==["0001",""]
             assert len(requests)==2
             for _, hdr, body in requests:
                 assert hdr["Authorization"] == "Basic "+base64.b64encode(b"test-user:test-password").decode()
                 assert "Idempotency-Key" not in hdr and not body
             assert run("empty",mode="inventory")=={"success":True,"tapes":[]}
-            for path in ("invalid","denied","duplicate","redirect","missing"):
+            for path in ("invalid","nocmid","badcmid","denied","duplicate","redirect","missing"):
                 before=len(requests)
                 assert not run(path,mode="inventory")["success"] and len(requests)==before+1
             if "SQUIZ_TEST_CLI" in env:
@@ -146,7 +153,12 @@ http:
                     if route=="list":
                         lines = result.stdout.splitlines()
                         assert lines[0]=="Unassigned tapes: 2" and len(lines)==5, lines
-                        assert all(field in lines[1] for field in ("Tape UUID","Manufacturer","Manufactured","Barcode"))
+                        assert all(field in lines[1] for field in ("CM-ID","Tape UUID","Manufacturer","Manufactured","LTO Generation","Barcode"))
+                        generation = lines[1].index("LTO Generation")
+                        barcode = lines[1].index("Barcode")
+                        assert lines[3][generation:barcode] == "LTO-6".ljust(16)
+                        assert lines[4][generation:barcode] == "-".ljust(16)
+                        assert lines[3].startswith("00ABC123  ") and lines[4].startswith("ABCD0012  ")
                         assert lines[3].endswith("  -") and lines[4].endswith("  0001")
                         assert all("2024-11-01" in row and "Test" in row for row in lines[3:])
                         assert lines[1].index("Barcode")==lines[4].index("0001",36)
