@@ -111,9 +111,9 @@ These checks do not replace coordination with backup software, particularly on L
 
 ## JSON and HTTP
 
-The CLI shares `CmDecoder`, lowercase keys and UTF-8 serialization with the RFID app. It includes available manufacturer, serial, LTO generation, manufacture date, load count, barcode and LTFS metadata. Standard MAM does not expose the full raw NFC image; unavailable CM chip IDs and raw usage-history pages are omitted.
+The CLI reads live cartridge memory on IBM ULT3580 drives using SCSI `READ BUFFER` (05h or 20h). It checks the header and requires a complete raw image. Unsupported drives and failed reads produce no report or upload. The same raw bytes yield the same CM-ID, cartridge metadata and available mount statistics on RFID and SCSI. Logical MAM attributes remain available for verified Squiz updates.
 
-Every client calls exactly `CmDecoder::create_json(const CmRead&, const ReportMetadata&)`. Reports contain agreed metadata and cartridge-derived fields only. Host device paths, current drive serial/revision, changer/slot addresses, barcode fallbacks and drive-dependent vendor naming have been removed. Verified CMIDs use `<CMID>.squiz`; without one, the filename is `scan-<event UUID>.squiz`, preserving separate reports without relying on an external library barcode. The common parser checks structural landmarks, independently of key order.
+Every report requires `tape.cm.chipid` in RF byte order, formatted as eight uppercase hexadecimal characters. Each scan replaces the local `<CMID>.squiz` file for that chip and receives a distinct event UUID.
 
 An empty upload URL disables POST. Otherwise the report is saved locally first and posted using the existing [HTTPS endpoint contract](endpoint-license.md). Set `http.user`, `http.password_env` and optional `http.ca_bundle` in YAML. Password values are never stored in YAML or accepted as command-line options; provision the named environment variable through your service or secret manager. TLS verification is enabled, redirects/retries are disabled, and successful uploads require HTTP 2xx with a valid JSON acknowledgement containing `success: true`.
 
@@ -174,7 +174,7 @@ The generated manifests reference the matching GitHub release ZIP URL. Upload th
 
 Library setup never asks for a single Squiz barcode. During an explicitly enabled update, each cartridge uses its own library barcode (or MAM barcode if no physical label is available) only when its existing Squiz barcode is empty. Existing nonempty Squiz barcodes are preserved. Legacy `cm_update.barcode` values are ignored for library configurations; explicit barcode patches remain a stand-alone option.
 
-A medium error from TEST UNIT READY does not by itself prove that CM is unreadable. Squiz logs that error and attempts the separate READ ATTRIBUTE operation; busy, reservation and hardware errors still stop that attempt. If an already-loaded startup tape reports a medium error, explicit startup-return permission still allows an ordinary unload/verified return. No reset, reservation preemption or removal-protection override is used.
+A medium error from TEST UNIT READY does not by itself prove that CM is unreadable. Squiz logs that error and attempts the separate READ BUFFER operation; busy, reservation and hardware errors still stop that attempt. If an already-loaded startup tape reports a medium error, explicit startup-return permission still allows an ordinary unload/verified return. No reset, reservation preemption or removal-protection override is used.
 
 ## Startup and detailed diagnostics
 
@@ -202,14 +202,14 @@ CM write verification identifies differing attribute IDs and descriptor/length/c
 
 Enter the full HTTPS list URL in the setup helper or set `http.unassigned_url` in the existing `http` section. For example, use `https://example.org/api/v1/tapes/unassigned` without a query string. Leave it blank to skip the lookup. It works with uploads disabled. Both services share `http.user`, `http.password_env` and `http.ca_bundle`. If both URLs are configured they must have the same HTTPS host and port.
 
-After all scans and uploads finish and the devices have been released, the CLI fetches the authenticated user's full unassigned inventory. This can include earlier uploads. The count and table go to standard output even without `--verbose`. Logs and diagnostics stay on standard error and in the optional log file. Missing values appear as `-`. An empty inventory prints only the zero count.
+After all scans and uploads finish and the devices have been released, the CLI fetches the authenticated user's full unassigned inventory. This can include earlier uploads. The count and table go to standard output even without `--verbose`. Logs and diagnostics stay on standard error and in the optional log file. Each tape requires a CM-ID and server UUID. Missing optional values appear as `-`. An empty inventory prints only the zero count.
 
 ```text
 Unassigned tapes: 2
-Tape UUID                             Manufacturer  Manufactured  Barcode
-------------------------------------  ------------  ------------  -------
-a500fbe9-57be-43ed-8662-9ed748d2e8bd  FUJIFILM      2024-03-15    EX0001L9
-cd041379-e88e-405e-8b53-f6a8a9206449  HP            2018-09-07    -
+CM-ID     Tape UUID                             Manufacturer  Manufactured  LTO Generation  Barcode
+--------  ------------------------------------  ------------  ------------  --------------  -------
+00ABC123  a500fbe9-57be-43ed-8662-9ed748d2e8bd  FUJIFILM      2024-03-15    LTO-9           EX0001L9
+ABCD0012  cd041379-e88e-405e-8b53-f6a8a9206449  HP            2018-09-07    -               -
 ```
 
 The lookup also runs after a scan or upload failure. Its result never replaces the scan exit code. If a page fails, the CLI warns and discards the incomplete list. Cancellation, setup mode and a blank list URL skip the query. Listing tapes does not assign them or modify cartridge memory.

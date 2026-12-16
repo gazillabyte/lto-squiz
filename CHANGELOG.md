@@ -1,5 +1,28 @@
 # Changelog
 
+## 1.0.5 - 2026-12-17
+
+### Cartridge memory and CLI
+
+- Read live raw CM through compatible IBM ULT3580 drives on Windows and Linux, using the same libsquiz decoder as RFID scans. Name reports by CM-ID.
+- Require a valid eight-digit hexadecimal `tape.cm.chipid` for new reports. Drives that supply only MAM attributes cannot produce or upload a report.
+- Decode LTO-5 version-1 usage snapshots, version-3 cartridge status counts and MAM001 application data.
+
+### Unassigned tapes
+
+- Require `cmid` and `uuid` on every inventory row. Accept optional `ltogeneration`. The CLI table shows CM-ID, server UUID, manufacturer, manufacture date, LTO generation and barcode.
+- Group desktop inventory by manufacturer or any column heading. Screen 104 shows RFID and manufacturer icons, separate date and barcode columns and LTO generation. Keep the UUID internal.
+- Move inventory viewing and refresh commands into the Unassigned tapes submenu.
+
+### Windows desktop
+
+- Browse saved reports on screen 105. Double-click a report or right-click a selection and choose **Add to tabs**. The browser stays open for more selections.
+- Group the tab dropdown by LTO generation. Select a CM-ID to move its tab to the front, or drag a detached window back to the tab strip.
+- Add native menu icons and explicit **Enable Squiz CM updates** and **Disable Squiz CM updates** actions in both Options menus.
+- Hover over the message on screen 101 to read the full scan and delivery details in a balloon.
+- Align Close buttons, add resize grips and keep dialog number badges aligned during resizing.
+- Migrate the polling interval from legacy settings to the current-user registry.
+
 ## 1.0.4 - 2026-12-16
 
 ### Desktop

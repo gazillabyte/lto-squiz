@@ -17,13 +17,13 @@ Use an endpoint you control or trust. Updating credentials in this dialog change
 
 Use the full list address, for example `https://example.org/api/v1/tapes/unassigned`, without query parameters. Normal startup and saving connection settings in a running scanner session fetch the list in the background. This works with no scanner connected. Opening a saved report by itself stays offline.
 
-The tray menu shows **Unassigned tapes** and the total. Select it to browse barcode, manufacturer and manufacture date. Select a row to see the server UUID in the description. Use **Refresh tape list** after uploading a batch. A failed lookup is shown separately from a zero count and does not block scanning. The list is read-only and held in memory.
+The **Unassigned tapes** submenu shows the total. Choose **View unassigned tapes** to open the list. Screen 104 groups tapes by manufacturer initially. Click any column heading to regroup by that field. Click it again to reverse group order. Expand or collapse each group using its heading. The five adjustable columns show CM-ID with an RFID icon, Manufacturer with its logo, Manufacture Date, Barcode and LTO Generation. Missing dates, barcodes and generations are blank. Drag the lower-right grip to resize the window. Use **Unassigned tapes > Refresh unassigned tapes** after uploading a batch. A failed lookup is shown separately from a zero count and does not block scanning. The list is read-only and held in memory.
 
 ## What the server receives
 
 For each successful read event, LTO Squiz saves the JSON locally, then sends its UTF-8 content as an HTTPS `POST` with HTTP Basic authentication. It is a JSON body, not a multipart file upload. TLS certificate and hostname checks are enabled; redirects are not followed.
 
-The event ID is supplied as `Idempotency-Key`, and `X-File-Name` contains `<CMChipID>.squiz` when verified, or `scan-<event UUID>.squiz` for CLI reads without a verified CMID. Acceptance requires HTTP `2xx` plus a valid JSON acknowledgement with `success: true`. See the [endpoint specification](https://github.com/gazillabyte/lto-squiz/blob/main/endpoint-license.md) to implement a receiver.
+The event ID is supplied as `Idempotency-Key`, and `X-File-Name` contains `<CMChipID>.squiz` for every scan. Acceptance requires HTTP `2xx` plus a valid JSON acknowledgement with `success: true`. See the [endpoint specification](https://github.com/gazillabyte/lto-squiz/blob/main/endpoint-license.md) to implement a receiver.
 
 ## Failures and resubmission
 

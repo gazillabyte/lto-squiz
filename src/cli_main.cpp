@@ -37,40 +37,38 @@ void print_unassigned(const std::vector<UnassignedTape>& tapes){
     if(tapes.empty())return;
     size_t width=std::string("Manufacturer").size();
     for(const auto& tape:tapes)width=std::max(width,tape.manufacturer.size());
-    const auto row=[width](const std::string& uuid,const std::string& maker,const std::string& date,const std::string& barcode){
-        std::cout<<spdlog::fmt_lib::format("{:<36}  {:<{}}  {:<12}  {}\n",uuid,maker,width,date,barcode);
+    const auto row=[width](const std::string& cmid,const std::string& uuid,const std::string& maker,
+                           const std::string& date,const std::string& generation,const std::string& barcode){
+        std::cout<<spdlog::fmt_lib::format("{:<8}  {:<36}  {:<{}}  {:<12}  {:<14}  {}\n",
+                                           cmid,uuid,maker,width,date,generation,barcode);
     };
-    row("Tape UUID","Manufacturer","Manufactured","Barcode");
-    row(std::string(36,'-'),std::string(width,'-'),std::string(12,'-'),"-------");
+    row("CM-ID","Tape UUID","Manufacturer","Manufactured","LTO Generation","Barcode");
+    row("--------",std::string(36,'-'),std::string(width,'-'),std::string(12,'-'),std::string(14,'-'),"-------");
     for(const auto& tape:tapes){
         const auto& d=tape.manufacturedate;
-        row(tape.uuid,tape.manufacturer.empty()?"-":tape.manufacturer,
+        row(tape.cmid,tape.uuid,tape.manufacturer.empty()?"-":tape.manufacturer,
             d.empty()?"-":d.substr(0,4)+"-"+d.substr(4,2)+"-"+d.substr(6),
+            tape.generation.empty()?"-":"LTO-"+tape.generation,
             tape.barcode.empty()?"-":tape.barcode);
     }
 }
 /** @brief Run the scan in a separate scope to release reservations and handles before querying the server. */
 int scan_devices(const cli::Config& c,bool verbose){
-    struct Drive {cli::DriveConfig config;std::unique_ptr<scsi::Device> device;scsi::Inquiry info;};std::vector<Drive> drives;
+    struct Drive {cli::DriveConfig config;std::unique_ptr<scsi::Device> device;scsi::Inquiry info;scsi::CartridgeReader reader;};std::vector<Drive> drives;
     for(const auto& config:c.drives){spdlog::debug("Opening drive {} with exclusive access",config.device);auto device=scsi::open_device(config.device,true,!c.read_only);
         const auto info=scsi::inquiry(*device);scsi::require_type(info,1);
-        spdlog::debug("Drive {}: {} {} revision {}, serial {}",config.device,info.vendor,info.product,info.revision,info.serial);drives.push_back({config,std::move(device),info});}
+        spdlog::debug("Drive {}: {} {} revision {}, serial {}",config.device,info.vendor,info.product,info.revision,info.serial);drives.push_back({config,std::move(device),info,cli::raw_reader(info)});}
     const auto prepare=[&](const Drive& drive,const scsi::Element* slot,const scsi::Bytes& bytes,std::chrono::system_clock::time_point captured_at,const std::string& loaded_barcode=std::string{}){
-        spdlog::debug("CM read from {} returned {} bytes; decoding MAM attributes",drive.config.device,bytes.size());
-        std::map<uint8_t,MamAttributes> partitions;
-        for(const auto partition:scsi::mam_partitions(*drive.device)){
-            if(cancelled())throw std::runtime_error("Scan cancelled before partition MAM read");
-            spdlog::debug("Reading MAM partition {}",unsigned(partition));
-            partitions[partition]=CmDecoder{}.parse_mam_attributes(partition==0?bytes:scsi::read_attributes(*drive.device,partition));
-        }
+        if(cancelled())throw std::runtime_error("Scan cancelled before raw CM decoding");
+        spdlog::debug("IBM READ BUFFER returned {} raw CM bytes from {}",bytes.size(),drive.config.device);
         TruthValue leader=TruthValue::Unknown;
         try {
             const auto state=scsi::tape_status(*drive.device);
             if(state.valid)leader=state.threaded?TruthValue::True:TruthValue::False;
         }catch(const std::exception& e){spdlog::debug("Leader state unavailable: {}",e.what());}
-        auto report=cli::make_report(CmDecoder().parse_mam_attributes(bytes),drive.info.vendor+" "+drive.info.product,partitions,leader);
-        if(!drive.info.serial.empty() && report.value("tape",cli::Json::object()).value("serial",std::string{})==drive.info.serial)
-            spdlog::warn("MAM cartridge serial equals the drive serial; cartridge identity may be unreliable. Library report names use the physical barcode when available.");
+        const auto scanner=drive.info.vendor+" "+drive.info.product;
+        auto report=cli::make_report(bytes,scanner,leader);
+        spdlog::info("Verified CM-ID: {}",CmDecoder::require_chip_id(report));
         if(verbose)spdlog::info("{}: {}",drive.config.device,cli::cm_read_summary(report));
         if(c.changer.empty()){
             const auto barcode=report.value("barcode",cli::Json::object()).value("value",std::string{});
@@ -84,17 +82,14 @@ int scan_devices(const cli::Config& c,bool verbose){
             if(seconds<=0)throw std::runtime_error("CM update requires a valid UTC timestamp");
             update.last_scan_timestamp=static_cast<uint64_t>(seconds);
             if(c.changer.empty())update.barcode=c.cm_barcode;
-            auto attributes=CmDecoder{}.parse_mam_attributes(bytes);
+            auto attributes=CmDecoder{}.parse_mam_attributes(scsi::read_attributes(*drive.device));
             const auto physical=slot?slot->barcode:loaded_barcode;
             update.fallback_barcode=!physical.empty()?physical:
                 report.value("barcode",cli::Json::object()).value("value",std::string{});
             spdlog::info("Explicit Squiz CM update requested; writing private attribute 0x1700");
-            const auto verified=scsi::update_application(*drive.device,attributes,update,c.timeout);
-            partitions[0]=verified;
-            ReportMetadata metadata;metadata.scanner=drive.info.vendor+" "+drive.info.product;metadata.schema_version="1.0";
-            metadata.software_version=LTO_SQUIZ_VERSION;metadata.transport=ScanTransport::Scsi;
-            metadata.read_status=ReadStatus::Complete;metadata.cm_updated=TruthValue::True;metadata.leader_loaded=leader;
-            report=CmDecoder{}.parse_json(CmDecoder{}.create_json(CmRead{partitions,report.dump()},metadata));
+            scsi::update_application(*drive.device,attributes,update,c.timeout);
+            // Never publish stale bytes or switch identity after a verified write.
+            report=cli::make_report(drive.reader(*drive.device),scanner,leader,report.dump());
             spdlog::info("Squiz CM update verified");
         }
         return report;
@@ -143,7 +138,7 @@ int scan_devices(const cli::Config& c,bool verbose){
             try{std::unique_ptr<scsi::Reservation> reservation;
                 reservation=std::make_unique<scsi::Reservation>(*drive.device,[](const auto& line){spdlog::info("{}",line);});
                 auto bytes=scsi::read_attributes_with_policy(*drive.device,c.timeout,c.allow_full_load,
-                    [](const auto& line){spdlog::info("{}",line);},cancelled);
+                    [](const auto& line){spdlog::info("{}",line);},cancelled,drive.reader);
                 const auto report=prepare(drive,nullptr,bytes,std::chrono::system_clock::now(),loaded_barcode);
                 if(reservation)reservation->release();deliver(report);}
             catch(const std::exception& e){++failures;spdlog::error("{}: {}",drive.config.device,e.what());if(!c.continue_on_error)throw;}
@@ -168,7 +163,7 @@ int scan_devices(const cli::Config& c,bool verbose){
     std::vector<scsi::LibraryPlan> plans;std::vector<scsi::LibraryOptions> settings;
     for(const auto& drive:drives){scsi::LibraryOptions options;options.drive_element=static_cast<uint16_t>(drive.config.element);
         options.transport_element=c.transport_element;options.timeout=c.timeout;options.barcode_filter=c.barcode_filter;
-        options.execute=true;options.cm_only=true;options.allow_full_load=c.allow_full_load;options.continue_on_error=c.continue_on_error;options.allow_unverified_mapping=drive.config.confirmed_mapping;
+        options.reader=drive.reader;options.execute=true;options.cm_only=true;options.allow_full_load=c.allow_full_load;options.continue_on_error=c.continue_on_error;options.allow_unverified_mapping=drive.config.confirmed_mapping;
         plans.push_back(scsi::plan_library(*robot,drive.info,options));settings.push_back(options);}
     const auto slots=plans.front().slots;
     spdlog::info("Scan plan: {} matching cartridges across {} selected drives",slots.size(),drives.size());for(auto& plan:plans)plan.slots.clear();

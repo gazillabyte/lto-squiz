@@ -13,7 +13,7 @@ inline constexpr UINT find_scanner_message = WM_APP + 8;
 inline constexpr UINT check_now_message = WM_APP + 3;
 inline constexpr UINT json_windows_changed_message = WM_APP + 4;
 inline constexpr UINT close_all_windows_message = WM_APP + 5;
-/** @brief Query or toggle the UI-owned, persisted CM-write consent flag. */
+/** @brief Query persisted CM-write consent or set it to the displayed action (WPARAM 1 enables). */
 inline constexpr UINT query_cm_updates_message = WM_APP + 6;
-inline constexpr UINT toggle_cm_updates_message = WM_APP + 7;
+inline constexpr UINT set_cm_updates_message = WM_APP + 7;
 }

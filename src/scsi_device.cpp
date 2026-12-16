@@ -146,6 +146,15 @@ void load(Device& device,bool loading,unsigned timeout,const std::function<void(
     }
     if(log)log("Unload accepted after allowing medium removal; waiting for robot accessibility");
 }
+Bytes read_cm_buffer(Device& device,uint8_t id,size_t allocation){
+    if((id!=5 && id!=0x20) || allocation<32 || allocation>32768)
+        throw std::invalid_argument("Invalid IBM CM buffer or length");
+    const Bytes cdb{0x3C,2,id,0,0,0,0,uint8_t(allocation>>8),uint8_t(allocation),0};
+    // A unit attention may signal a media change between the prefix and image.
+    auto bytes=request(device,cdb,allocation,60,false);
+    if(bytes.size()!=allocation)throw std::runtime_error("Truncated IBM cartridge memory buffer");
+    return bytes;
+}
 Bytes read_attributes(Device& device,uint8_t partition){
     // Some targets return an empty list for a header-only allocation. Start with
     // the conventional sg_read_attr buffer, then grow only if the header needs it.
@@ -174,7 +183,7 @@ std::vector<uint8_t> mam_partitions(Device& device){
     for(unsigned i=0;i<data[3];++i)result.push_back(static_cast<uint8_t>(unsigned(data[2])+i));
     return result;
 }
-Bytes read_attributes_for_scan(Device& device,unsigned timeout,const Log& log,const Cancelled& cancelled,bool library_insertion){
+Bytes read_attributes_for_scan(Device& device,unsigned timeout,const Log& log,const Cancelled& cancelled,bool library_insertion,const CartridgeReader& reader){
     try{wait_ready(device,timeout,cancelled,{},library_insertion);}
     catch(const Error& e){
         if(e.sense.key!=3)throw;
@@ -182,7 +191,7 @@ Bytes read_attributes_for_scan(Device& device,unsigned timeout,const Log& log,co
     }
     if(cancelled && cancelled())throw std::runtime_error("Scan cancelled before MAM read");
     report_header_load(device,log);
-    return read_attributes(device);
+    return reader?reader(device):read_attributes(device);
 }
 TapeStatus tape_status(Device& device){
     const auto data=request(device,{0x4D,0,0x51,0,0,0,0,0x10,0,0},4096,30);
@@ -211,7 +220,7 @@ void report_header_load(Device& device,const Log& log){
     }catch(const std::exception& e){log(std::string("Header load: unknown (status unavailable: ")+e.what()+")");}
 }
 namespace { class CmOnlyAccessUnavailable:public std::runtime_error {using std::runtime_error::runtime_error;}; }
-Bytes read_attributes_cm_only(Device& device,unsigned timeout,const Log& log,const Cancelled& cancelled,const Pause& pause){
+Bytes read_attributes_cm_only(Device& device,unsigned timeout,const Log& log,const Cancelled& cancelled,const Pause& pause,const CartridgeReader& reader){
     const auto until=std::chrono::steady_clock::now()+std::chrono::seconds(timeout);bool hold=false;
     for(;;){
         if(cancelled && cancelled())throw std::runtime_error("CM-only scan cancelled");
@@ -222,7 +231,7 @@ Bytes read_attributes_cm_only(Device& device,unsigned timeout,const Log& log,con
         }
         if(s.valid && !s.transition && s.present){
             if(s.seated && s.mam_accessible){
-                auto bytes=read_attributes(device);
+                auto bytes=reader?reader(device):read_attributes(device);
                 const auto after=tape_status(device);
                 if(after.valid && after.threaded)throw CmOnlyAccessUnavailable("Drive threaded the tape during CM-only read");
                 if(!after.valid || after.transition || after.threaded || !after.present || !after.seated || !after.mam_accessible)
@@ -281,17 +290,17 @@ public:
     ~MamOnlySession(){if(changed_)try{restore();}catch(const std::exception& e){try{if(log_)log_(std::string("ERROR: ")+e.what());}catch(...){}}}
 };
 }
-Bytes read_attributes_with_policy(Device& device,unsigned timeout,bool allow_full_load,const Log& log,const Cancelled& cancelled){
+Bytes read_attributes_with_policy(Device& device,unsigned timeout,bool allow_full_load,const Log& log,const Cancelled& cancelled,const CartridgeReader& reader){
     bool fallback=false;
     try{const auto s=tape_status(device);fallback=s.valid && s.threaded;}
     catch(const Error& e){if(e.sense.key!=5 || (e.sense.asc!=0x20 && e.sense.asc!=0x24))throw;fallback=true;}
     if(!fallback){
-        try{return read_attributes_cm_only(device,timeout,log,cancelled);}
+        try{return read_attributes_cm_only(device,timeout,log,cancelled,{},reader);}
         catch(const CmOnlyAccessUnavailable&){fallback=true;}
     }
     if(!allow_full_load)throw std::runtime_error("CM-only access unavailable; full header loading requires allow_full_load: true");
     if(log)log("Full header loading explicitly permitted; using normal drive readiness (mount history may change)");
-    return read_attributes_for_scan(device,timeout,log,cancelled,true);
+    return read_attributes_for_scan(device,timeout,log,cancelled,true,reader);
 }
 std::vector<Element> parse_elements(const Bytes& data){
     if(data.size()<8)throw std::runtime_error("Truncated READ ELEMENT STATUS header");
@@ -497,11 +506,11 @@ LibraryResult scan_library(Device& changer,Device& drive,const LibraryPlan& plan
         check_barcode(slot,element(items,plan.drive,4));
         const char* stage="CM/MAM read";
         Bytes attributes;std::exception_ptr failure;std::chrono::system_clock::time_point captured_at;
-        try{attributes=cm_only?read_attributes_with_policy(drive,options.timeout,options.allow_full_load,log,cancelled):
-                read_attributes_for_scan(drive,options.timeout,log,cancelled,true);
+        try{attributes=cm_only?read_attributes_with_policy(drive,options.timeout,options.allow_full_load,log,cancelled,options.reader):
+                read_attributes_for_scan(drive,options.timeout,log,cancelled,true,options.reader);
             if(cm_only && options.allow_full_load){const auto s=tape_status(drive);if(s.valid && s.threaded)cm_only=false;}
             captured_at=std::chrono::system_clock::now();
-            if(process_loaded){stage="Loaded-tape processing (partition reads / optional Squiz CM update)";process_loaded(slot,attributes,captured_at);}
+            if(process_loaded){stage="Loaded-tape processing (raw CM decoding / optional Squiz CM update)";process_loaded(slot,attributes,captured_at);}
             stage="CM-only state verification";
             if(cm_only){const auto s=tape_status(drive);
                 if(!s.valid || s.transition || s.threaded || !s.seated || !s.present || !s.mam_accessible)

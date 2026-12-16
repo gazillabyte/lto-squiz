@@ -119,6 +119,20 @@ std::string origin(const std::string& value){
     for(char& c:key)c=static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
     return key;
 }
+/// Normalize optional generation metadata without losing otherwise usable inventory rows.
+std::string inventory_generation(const nlohmann::json& row){
+    for(const auto key:{"ltogeneration","generation"}){
+        const auto it=row.find(key);
+        if(it==row.end())continue;
+        std::string value;
+        if(it->is_number_integer())value=it->dump();
+        else if(it->is_string())value=it->get<std::string>();
+        if(value.compare(0,4,"LTO-")==0)value.erase(0,4);
+        if(!value.empty() && value.size()<=2 && value.front()!='0' &&
+           value.find_first_not_of("0123456789")==std::string::npos)return value;
+    }
+    return {};
+}
 std::string field(const nlohmann::json& row,const char* name,size_t maximum){
     if(!row.contains(name))return {};
     auto text=receipt_string(row.at(name),maximum);
@@ -174,7 +188,9 @@ std::vector<UnassignedTape> fetch_unassigned(const InventoryRequest& request,con
         if(!body.is_object() || body["success"]!=true || !body["tapes"].is_array() || body["tapes"].size()>500)
             throw std::runtime_error("Invalid or rejected tape list response");
         for(const auto& row:body["tapes"]){
-            UnassignedTape tape{field(row,"uuid",36),field(row,"manufacturer",256),field(row,"manufacturedate",8),field(row,"barcode",256)};
+            UnassignedTape tape{field(row,"uuid",36),field(row,"manufacturer",256),field(row,"manufacturedate",8),field(row,"barcode",256),field(row,"cmid",8),inventory_generation(row)};
+            if(tape.cmid.size()!=8 || tape.cmid.find_first_not_of("0123456789ABCDEF")!=std::string::npos)
+                throw std::runtime_error("Missing or invalid tapes[].cmid in unassigned tape response");
             if(!valid_uuid(tape.uuid) || !ids.insert(tape.uuid).second)throw std::runtime_error("Invalid or duplicate tape UUID");
             const auto& date=tape.manufacturedate;
             if(!date.empty() && (date.size()!=8 || date.find_first_not_of("0123456789")!=std::string::npos))

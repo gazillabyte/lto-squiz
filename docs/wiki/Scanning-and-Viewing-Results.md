@@ -16,6 +16,8 @@ Windows controls notification visibility and may queue or suppress balloons. See
 
 ## The details window
 
+Hover over the message above the progress bar in screen 101 to see the full status in a balloon. It preserves line breaks in server and callback messages. Move the pointer away to dismiss it.
+
 A tabbed **LTO Squiz** window opens when a scan starts and no tabbed window is open. When neither HTTP nor an active callback processes the result, completed scans appear as cartridge tabs. A new chip gets a tab; rescanning the same chip refreshes its existing view.
 
 ![LTO Squiz results and notification](https://raw.githubusercontent.com/gazillabyte/lto-squiz/main/docs/images/lto-squiz.png)
@@ -27,7 +29,7 @@ A tabbed **LTO Squiz** window opens when a scan starts and no tabbed window is o
 - Drag a tab out to create a separate window, or use **View > Detach current tab**. Detached windows are titled `LTO Squiz [CMID]`.
 - Use **Close all windows** from the tray menu to close all result windows. This does not delete reports.
 
-HTTP/callback processing is shown in the scan window. Closing that window does not cancel delivery or reopen it when processing completes. Saved reports remain available through **Open reports folder**.
+HTTP/callback processing is shown in the scan window. Closing that window does not cancel delivery or reopen it when processing completes. Saved reports remain available through **Saved reports**.
 
 ## Understanding usage and LTFS
 

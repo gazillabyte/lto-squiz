@@ -42,3 +42,33 @@ inline constexpr char ring_status[]="4105006080000000000000000000000600000000000
 inline constexpr char ring_second_usage[]="210900604452495645494E43445249564531323334353637383930310000000000000006002000000000000100000000000004D2000000030000000400000000000000000000000000000000000000000000000000000000000000002743F150";
 
 inline constexpr char ring_unused_usage[]="210900604850202020202020000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000008203A37";
+
+inline constexpr char gen5_table[]="0FFC00A0310500A0110800E0020001400FFE05600FFE05600FFF05602DCB6423";
+inline constexpr char gen5_status[]="310500400000000000000000000000230000000000000000000000000000000000000000000000000000000000000000000000000000000000000000E405F9BD";
+inline constexpr char gen5_usage[]="110800604452495645202020313233343536373839300000000000000000000000000023000000000000000A000000000000001100000000000000000000000000000000000000000000000000000000000000000000000000000000315238D7";
+// Shared full images exercise acquisition parity and all decoded mount fields.
+#include <vector>
+#include <string>
+#include <algorithm>
+#include <cstdint>
+namespace cm_fixture {
+using Bytes=std::vector<uint8_t>;
+inline Bytes unhex(const std::string& text) {
+    Bytes b;
+    for (size_t p=0;p<text.size();p+=2) b.push_back(static_cast<uint8_t>(std::stoul(text.substr(p,2),nullptr,16)));
+    return b;
+}
+inline void place(Bytes& memory,size_t at,const char* text) {
+    const auto bytes=unhex(text); std::copy(bytes.begin(),bytes.end(),memory.begin()+at);
+}
+inline Bytes fixture(bool modern) {
+    Bytes b(modern?16320:4096);
+    b[0]=1;b[1]=2;b[2]=3;b[3]=4;b[4]=4;b[5]=modern?16:4;b[7]=modern?3:1;
+    place(b,36,modern?modern_protected_table:legacy_protected_table);
+    place(b,64,modern?modern_manufacturer:legacy_manufacturer);
+    place(b,128,modern?modern_unprotected_table:legacy_unprotected_table);
+    place(b,160,modern?modern_status:legacy_status);
+    place(b,modern?256:192,modern?modern_usage:legacy_usage);
+    return b;
+}
+}

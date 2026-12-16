@@ -67,8 +67,8 @@ const CredentialAccess& credential_access() {
     };
     return access;
 }
-Json read_config() {
-    const auto path = data_directory() / L"settings.json";
+Json read_config(const std::filesystem::path& directory=data_directory()) {
+    const auto path = directory / L"settings.json";
     if (!std::filesystem::exists(path)) return Json::object();
     if (std::filesystem::file_size(path) > 65536) throw std::runtime_error("Settings file is too large");
     std::ifstream input(path, std::ios::binary);
@@ -118,14 +118,16 @@ bool load_cm_updates_enabled(const wchar_t* key) {
     DWORD value{},size=sizeof(value);
     return RegGetValueW(HKEY_CURRENT_USER,key,L"CMUpdatesEnabled",RRF_RT_REG_DWORD,nullptr,&value,&size)==ERROR_SUCCESS && value==1;
 }
-void save_cm_updates_enabled(bool enabled,const wchar_t* key) {
+static void save_preference(const wchar_t* key,const wchar_t* name,DWORD value) {
     HKEY handle{};
     if(RegCreateKeyExW(HKEY_CURRENT_USER,key,0,nullptr,0,KEY_SET_VALUE,nullptr,&handle,nullptr)!=ERROR_SUCCESS)
-        throw std::runtime_error("Cannot open CM update registry settings");
-    const DWORD value=enabled?1:0;
-    const auto status=RegSetValueExW(handle,L"CMUpdatesEnabled",0,REG_DWORD,reinterpret_cast<const BYTE*>(&value),sizeof(value));
+        throw std::runtime_error("Cannot open desktop registry settings");
+    const auto status=RegSetValueExW(handle,name,0,REG_DWORD,reinterpret_cast<const BYTE*>(&value),sizeof(value));
     RegCloseKey(handle);
-    if(status!=ERROR_SUCCESS)throw std::runtime_error("Cannot save CM update registry setting");
+    if(status!=ERROR_SUCCESS)throw std::runtime_error("Cannot save desktop registry setting");
+}
+void save_cm_updates_enabled(bool enabled,const wchar_t* key) {
+    save_preference(key,L"CMUpdatesEnabled",enabled?1:0);
 }
 bool valid_poll_interval(int value) { return value == 5 || value == 10 || value == 20 || value == 30; }
 std::filesystem::path data_directory() {
@@ -152,12 +154,45 @@ void validate_endpoint(const std::wstring& endpoint) {
             throw std::runtime_error("Keep credentials in their separate fields and omit URL fragments");
     }
 }
+static void persist_legacy(const std::filesystem::path& directory,const Config& config){
+    const auto path=directory/L"settings.json";
+    if(config.empty())std::filesystem::remove(path);
+    else atomic_write(path,config.dump(2)+"\n");
+}
+void save_poll_interval(int seconds,const wchar_t* key){
+    if(!valid_poll_interval(seconds))throw std::runtime_error("Unsupported poll interval");
+    std::lock_guard<std::mutex> lock(settings_io);
+    save_preference(key,L"PollSeconds",seconds);
+}
+int load_poll_interval(const std::filesystem::path& directory,const wchar_t* key){
+    std::lock_guard<std::mutex> lock(settings_io);
+    DWORD value{},size=sizeof(value);
+    const auto status=RegGetValueW(HKEY_CURRENT_USER,key,L"PollSeconds",RRF_RT_REG_DWORD,nullptr,&value,&size);
+    const bool saved=status==ERROR_SUCCESS && valid_poll_interval(static_cast<int>(value));
+    int seconds=saved?static_cast<int>(value):5;
+    try{
+        auto config=read_config(directory);
+        auto old=config.find("pollSeconds");
+        if(old==config.end())return seconds;
+        if(!saved){
+            for(int allowed:{5,10,20,30})if(*old==allowed)seconds=allowed;
+            if(status!=ERROR_SUCCESS && status!=ERROR_FILE_NOT_FOUND)return seconds;
+            save_preference(key,L"PollSeconds",seconds);
+        }
+        config.erase(old);
+        persist_legacy(directory,config);
+    }catch(const std::exception&){ /* Keep the working interval and retry migration on next startup. */ }
+    return seconds;
+}
 Settings load_settings(bool include_password) {
+    const int seconds=load_poll_interval(data_directory());
     std::lock_guard<std::mutex> lock(settings_io);
     auto config = read_config();
-    return load_connection_record(config,credential_access(),[](const Config& value) {
-        atomic_write(data_directory()/L"settings.json",value.dump(2)+"\n");
+    auto settings=load_connection_record(config,credential_access(),[](const Config& value) {
+        persist_legacy(data_directory(),value);
     },include_password);
+    settings.poll_seconds=seconds;
+    return settings;
 }
 void save_connection(const Settings& settings) {
     std::lock_guard<std::mutex> lock(settings_io);
@@ -170,16 +205,8 @@ void save_connection(const Settings& settings) {
         throw std::runtime_error("The user ID or password is too long");
     auto config = read_config();
     save_connection_record(settings,config,credential_access(),[](const Config& value) {
-        atomic_write(data_directory()/L"settings.json",value.dump(2)+"\n");
+        persist_legacy(data_directory(),value);
     });
-}
-void save_poll_interval(int seconds) {
-    if (!valid_poll_interval(seconds)) throw std::runtime_error("Unsupported poll interval");
-    load_settings(false); // Migrate any legacy plaintext connection fields first.
-    std::lock_guard<std::mutex> lock(settings_io);
-    auto config = read_config();
-    config["pollSeconds"] = seconds;
-    atomic_write(data_directory()/L"settings.json", config.dump(2) + "\n");
 }
 static ReportMetadata desktop_metadata(const Discovery& reader, TruthValue updated) {
     ReportMetadata metadata;

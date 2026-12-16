@@ -2,29 +2,43 @@
 /**
  * @file src/cli_report.cpp
  * @brief Create and save shared cartridge-only JSON reports.
- * @details Supplies only scanner metadata to libsquiz without duplicating CM interpretation. Filenames use a verified CMID or generated event UUID; report replacement uses a temporary file and cleanup on failure. Hardware access and CM updates belong to other layers.
+ * @details Supplies only scanner metadata to libsquiz without duplicating CM interpretation. Filenames use a verified CMID; report replacement uses a temporary file and cleanup on failure. Hardware access and CM updates belong to other layers.
  *
  * Implementation keeps platform/transport side effects within this layer and propagates operation failures to its caller.
  */
 #include "cli_report.h"
 #include <squiz/report.hpp>
-#include <boost/uuid/string_generator.hpp>
-#include <boost/uuid/uuid_io.hpp>
 #include <algorithm>
-#include <chrono>
-#include <ctime>
 #include <fstream>
-#include <iomanip>
-#include <sstream>
 namespace squiz::cli {
-Json make_report(const MamAttributes& attributes,const std::string& scanner,
-    const std::map<uint8_t,MamAttributes>& partitions,TruthValue leader){
+scsi::CartridgeReader raw_reader(const scsi::Inquiry& drive){
+    if(drive.type!=1 || drive.vendor!="IBM" || drive.product.rfind("ULT3580",0)!=0)
+        throw std::runtime_error("No verified raw CM reader for "+drive.vendor+" "+drive.product+
+            ". A CM-ID is required; logical MAM attributes cannot identify the chip");
+    return [](scsi::Device& device){
+        // IBM LTO SCSI Reference 6.7.2: 20h aliases 05h. Never use the EOD snapshot.
+        uint8_t id=5;
+        scsi::Bytes header;
+        try{header=scsi::read_cm_buffer(device,id,32);}
+        catch(const scsi::Error& e){
+            if(e.sense.key!=5 || e.sense.asc!=0x24)throw;
+            id=0x20;
+            header=scsi::read_cm_buffer(device,id,32);
+        }
+        const auto size=CmDecoder::raw_image_size(header);
+        auto memory=scsi::read_cm_buffer(device,id,size);
+        if(!std::equal(header.begin(),header.end(),memory.begin()))
+            throw std::runtime_error("CM header changed during READ BUFFER; cartridge identity uncertain");
+        return memory;
+    };
+}
+Json make_report(const scsi::Bytes& memory,const std::string& scanner,TruthValue leader,const std::string& previous){
     ReportMetadata metadata;metadata.scanner=scanner;metadata.schema_version="1.0";
     metadata.software_version=LTO_SQUIZ_VERSION;metadata.transport=ScanTransport::Scsi;
     metadata.read_status=ReadStatus::Complete;metadata.cm_updated=TruthValue::False;
     metadata.leader_loaded=leader;
-    const auto input=partitions.empty()?std::map<uint8_t,MamAttributes>{{0,attributes}}:partitions;
-    return CmDecoder{}.parse_json(CmDecoder{}.create_json(CmRead{input,{}},metadata));
+    if(!previous.empty())metadata.cm_updated=TruthValue::True;
+    return CmDecoder{}.parse_json(CmDecoder{}.create_json(CmRead{memory,previous},metadata));
 }
 std::string cm_read_summary(const Json& report){
     const auto app=report.value("tape",Json::object()).value("app",Json::object());
@@ -34,12 +48,7 @@ std::string cm_read_summary(const Json& report){
         "; Squiz CM data: "+(has_squiz?"present":"not detected");
 }
 std::string report_filename(const Json& report){
-    const auto chip=report.value("tape",Json::object()).value("cm",Json::object()).value("chipid",std::string{});
-    if(chip.size()==8 && chip.find_first_not_of("0123456789ABCDEF")==std::string::npos)return chip+report_file_extension;
-    // Without a verified CMID, each event needs its own name to prevent collisions.
-    const auto event=report.at("metadata").at("eventid").get<std::string>();
-    boost::uuids::string_generator{}(event); // Validate before treating it as a filename.
-    return "scan-"+event+report_file_extension;
+    return CmDecoder::require_chip_id(report)+report_file_extension;
 }
 std::filesystem::path save_report(const Json& report,const std::filesystem::path& directory){
     std::filesystem::create_directories(directory);

@@ -62,18 +62,22 @@ struct TapeStatus {bool valid{},transition{},present{},seated{},threaded{},mam_a
 TapeStatus tape_status(Device& device);
 /** @brief Log full-load/threading evidence; unsupported status is explicitly unknown. */
 void report_header_load(Device& device,const std::function<void(const std::string&)>& log);
+/// Called while the cartridge is seated and the caller holds the drive reservation.
+using CartridgeReader=std::function<Bytes(Device&)>;
+/// Read a live IBM CM prefix from buffer 05h or its alias 20h. No EOD copy.
+Bytes read_cm_buffer(Device& device,uint8_t id,size_t allocation);
 /** @brief Read MAM without normal LOAD/readiness; reject any observed threading.
  * Uses HOLD only to seat a present unseated cartridge. Requires verified autoload
  * protection before insertion; callers must not substitute full-load fallback.
  */
 Bytes read_attributes_cm_only(Device& device,unsigned timeout,
-    const std::function<void(const std::string&)>& log={},const Cancelled& cancelled={},const Pause& pause={});
+    const std::function<void(const std::string&)>& log={},const Cancelled& cancelled={},const Pause& pause={},const CartridgeReader& reader={});
 /** @brief Read an already-inserted cartridge under explicit full-load permission.
  * Default false refuses threaded or unsupported CM-only status. True permits
  * normal readiness/loading, with a diagnostic, only when CM-only is unavailable.
  */
 Bytes read_attributes_with_policy(Device& device,unsigned timeout,bool allow_full_load=false,
-    const std::function<void(const std::string&)>& log={},const Cancelled& cancelled={});
+    const std::function<void(const std::string&)>& log={},const Cancelled& cancelled={},const CartridgeReader& reader={});
 Bytes read_attributes(Device& device,uint8_t partition=0);
 /** @brief Read available MAM partition numbers without moving or writing media.
  * @return Contiguous partition numbers reported by READ ATTRIBUTE service action 3.
@@ -93,7 +97,7 @@ std::vector<uint8_t> mam_partitions(Device& device);
  * error from TEST UNIT READY permits the separate, non-programming MAM attempt.
  */
 Bytes read_attributes_for_scan(Device& device,unsigned timeout,
-    const std::function<void(const std::string&)>& log={},const Cancelled& cancelled={},bool library_insertion=false);
+    const std::function<void(const std::string&)>& log={},const Cancelled& cancelled={},bool library_insertion=false,const CartridgeReader& reader={});
 struct Element {
     uint16_t address{};
     uint8_t type{};
@@ -109,6 +113,7 @@ bool matches(const Inquiry& drive,const Element& element);
 bool drive_mapping_matches(Device& changer,const Inquiry& drive,uint16_t address);
 void move(Device& changer,uint16_t transport,uint16_t source,uint16_t destination,unsigned timeout);
 struct LibraryOptions {
+    CartridgeReader reader; // Empty selects logical attributes for diagnostic callers.
     uint16_t drive_element{};
     int transport_element{-1};
     std::vector<uint16_t> slots;

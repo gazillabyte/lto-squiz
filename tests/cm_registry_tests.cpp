@@ -9,6 +9,7 @@
 #include "app_service.h"
 #include <windows.h>
 #include <iostream>
+#include <fstream>
 #include <stdexcept>
 int main(){
     // Never read or modify the real application preference during tests.
@@ -17,6 +18,16 @@ int main(){
     try{
         const auto require=[](bool value){if(!value)throw std::runtime_error("CM registry consent test failed");};
         require(!squiz::load_cm_updates_enabled(key.c_str()));
+        const auto dir=std::filesystem::temp_directory_path()/("squiz-poll-"+std::to_string(GetCurrentProcessId()));
+        require(std::filesystem::create_directory(dir));
+        const auto file=dir/L"settings.json";
+        require(squiz::load_poll_interval(dir,key.c_str())==5);
+        std::ofstream(file)<<R"({"pollSeconds":20})";
+        require(squiz::load_poll_interval(dir,key.c_str())==20 && !std::filesystem::exists(file));
+        squiz::save_poll_interval(30,key.c_str());
+        std::ofstream(file)<<R"({"pollSeconds":10,"other":1})";
+        require(squiz::load_poll_interval(dir,key.c_str())==30 && std::filesystem::exists(file));
+        std::filesystem::remove(file);std::filesystem::remove(dir);
         squiz::save_cm_updates_enabled(true,key.c_str());require(squiz::load_cm_updates_enabled(key.c_str()));
         squiz::save_cm_updates_enabled(false,key.c_str());require(!squiz::load_cm_updates_enabled(key.c_str()));
         HKEY handle{};require(RegOpenKeyExW(HKEY_CURRENT_USER,key.c_str(),0,KEY_SET_VALUE,&handle)==ERROR_SUCCESS);

@@ -4,8 +4,8 @@ Squiz CM updates are **off by default**. Reading CM and moving/loading/unloading
 
 ## Desktop
 
-1. Open **Options > Update Squiz CM user data** in the tray or report-window menu.
-2. Enable it only for cartridges you are authorized to mark. The preference is stored in your user's registry settings and survives restart; disable it when finished.
+1. Open **Options** in the tray or report window. The command shows what clicking it will do. **Enable Squiz CM updates** means updates are currently off.
+2. Enable updates only for cartridges you are authorized to mark. The selection persists across restarts in your Windows registry. Choose **Disable Squiz CM updates** when finished.
 3. Scan a cartridge or use **Check now**. If no Squiz record exists, the barcode-only dialog asks for its barcode (at most ten printable ASCII bytes). **Cancel** declines initialization.
 4. After an accepted new record is written and verified, a message box confirms success. Errors are logged and are not reported as successful updates.
 

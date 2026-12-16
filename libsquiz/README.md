@@ -4,7 +4,7 @@ Copyright (c) 2026 GazillaByte. MIT licensed, with preserved upstream MIT notice
 
 `libsquiz` is LTO Squiz's portable C++17 interpretation and report library. The Windows tray application and Windows/Linux CLI share it. Its public dependency is nlohmann/json (3.11 or later). Building also requires header-only Boost CRC and UUID utilities; installed consumers do not require Boost headers.
 
-It provides raw RFID CM page decoding and integrity checks, standard SCSI MAM response parsing, manufacturer/serial/generation/usage interpretation, supported mount-history decoding, LTFS detection and a common JSON report builder. Missing data is omitted. SCSI reports do not invent RF chip IDs or raw mount history. JSON keys remain lowercase and schema version remains `1.0`; the existing barcode object is preserved.
+It provides raw RFID CM page decoding and integrity checks, standard SCSI MAM response parsing, manufacturer/serial/generation/usage interpretation, supported mount-history decoding, LTFS detection and a common JSON report builder. Missing data is omitted. Every report requires `tape.cm.chipid` in RF byte order, formatted as eight uppercase hexadecimal characters. Each scan replaces the local `<CMID>.squiz` file for that chip and receives a distinct event UUID. JSON keys remain lowercase and schema version remains `1.0`; the existing barcode object is preserved.
 
 The library performs no direct device I/O, tape movement, HTTP calls, credential storage or file persistence. Its opt-in MAM updater invokes caller-supplied read/write callbacks and verifies the result. Applications optionally provide capture metadata and acquire bytes using their own transports. Instances are stateless and can be used concurrently with separate caller-owned inputs.
 
@@ -62,15 +62,15 @@ For data without metadata, `create_json(raw_cm)` returns only the decoded CM fie
 
 ## One complete-report creator
 
-Desktop and CLI both call exactly `CmDecoder::create_json(const CmRead&, const ReportMetadata&)`. `CmRead.data` explicitly carries either a complete raw RFID image or a map of logical SCSI MAM partition attributes. Format-specific acquisition does not create a second report-generation path. Missing raw mount pages cannot be reconstructed from drive-identity attributes.
+Desktop and CLI both call exactly `CmDecoder::create_json(const CmRead&, const ReportMetadata&)`. `CmRead.data` requires a complete raw CM image from RFID or SCSI. SDK consumers using partition maps must switch to raw bytes for report creation. Format-specific acquisition does not create a second report-generation path. Missing raw mount pages cannot be reconstructed from drive-identity attributes.
 
 ```cpp
-squiz::CmRead input{raw_cm, {}}; // Or input.data = MAM partition maps.
+squiz::CmRead input{raw_cm, {}};
 auto json = squiz::CmDecoder{}.create_json(input, metadata);
 auto report = squiz::CmDecoder{}.parse_json(json);
 ```
 
-`parse_json()` checks the basic outline: a report object, metadata identity/time, a nonempty tape object, and the shapes of optional CM/application/usage sections. Field order and additional decoded fields are accepted. It is not exhaustive schema validation or proof of authenticity. Removed source/vendor enrichment sections are rejected.
+`parse_json()` checks the basic outline: a report object, metadata identity/time, a required tape.cm.chipid and the shapes of optional application and usage sections. Field order and additional decoded fields are accepted. It is not exhaustive schema validation or proof of authenticity. Removed source/vendor enrichment sections are rejected.
 
 After a verified CM update, provide the updated acquisition data and the prior report in `CmRead.previous_report`, then call the same creator with the observed updated status. The library checks tape identity and retains that scan's generated event UUID/time. Clients do not patch JSON. Device paths, current-drive identities, library slots, changer barcodes and vendor-specific enrichment APIs are removed. Barcode data already recorded in CM remains supported.
 

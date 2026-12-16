@@ -1,1 +1,1 @@
-LTO Squiz 1.0.4 user guide · Copyright (c) 2026 GazillaByte · [MIT License](https://github.com/gazillabyte/lto-squiz/blob/main/LICENSE)
+LTO Squiz 1.0.5 user guide · Copyright (c) 2026 GazillaByte · [MIT License](https://github.com/gazillabyte/lto-squiz/blob/main/LICENSE)

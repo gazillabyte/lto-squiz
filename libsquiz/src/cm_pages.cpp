@@ -103,7 +103,7 @@ bool valid_date(const std::string& value) {
 }
 Json usage_page(const Bytes& b, const Page& page) {
     const bool legacy=page.version==0 && page.size==64;
-    const bool modern=page.version==2 && page.size==96;
+    const bool modern=(page.version==1 || page.version==2) && page.size==96;
     if (!legacy && !modern) return nullptr;
     const size_t a=page.address, shift=modern?8:0;
     Json value={{"pageVersion",page.version}};
@@ -124,10 +124,11 @@ Json usage_page(const Bytes& b, const Page& page) {
     return value;
 }
 std::optional<MamAttributes> mam_page(const Bytes& b,const Page& page) {
-    // Observed MAM002 layout: checked application page, six-byte signature,
+    // Observed MAM001 and MAM002 layouts: checked application page, six-byte signature,
     // then big-endian ID/length descriptors and a 0x0FFF/0 terminator.
-    constexpr char signature[]="MAM002";
-    if (page.version!=1 || page.size<18 || !std::equal(signature,signature+6,b.begin()+page.address+4)) return {};
+    if (page.size<18) return {};
+    const char* signature=page.version==0 && page.size==1056?"MAM001":page.version==1?"MAM002":nullptr;
+    if (!signature || !std::equal(signature,signature+6,b.begin()+page.address+4)) return {};
     const size_t end=page.address+page.size-4;
     MamAttributes result;
     for (size_t p=page.address+10;p+4<=end;) {
@@ -307,7 +308,8 @@ Json CmDecoder::decode_pages(const Bytes& b) const {
             auto value=usage_page(b,page);
             if (!value.is_null()) snapshots.emplace(page.id,std::move(value));
         } else if (page.id==0x105 &&
-            (((page.version==0 || page.version==2) && page.size==32) || (page.version==4 && page.size==96))) status=page;
+            (((page.version==0 || page.version==2) && page.size==32) || (page.version==3 && page.size==64) ||
+             (page.version==4 && page.size==96))) status=page;
     }
     Json history=Json::array();
     for (const auto& [id,snapshot]:snapshots) { (void)id;history.push_back(snapshot); }
@@ -317,7 +319,7 @@ Json CmDecoder::decode_pages(const Bytes& b) const {
     if (status) {
         const auto a=status->address;
         const auto threads=be32(b,a+12);
-        // The version-4 prefix is corroborated by the updated usage snapshot
+        // The version-3/4 prefix is corroborated by the updated usage snapshot
         // on the same cartridge; do not trust an uncorroborated newer layout.
         const bool corroborated=status->version==0 ||
             (!history.empty() && history[0]["stats"]["threadCount"]==threads);
@@ -326,7 +328,7 @@ Json CmDecoder::decode_pages(const Bytes& b) const {
             result["CM"]["usageCountSource"]="CM cartridge-status thread count";
             // Only the modern thread-count prefix is corroborated here; its
             // other status fields need a separately verified layout.
-            if (status->version==4) return result;
+            if (status->version>=3) return result;
             auto& health=result["health"];
             Json flags=Json::array();
             for (unsigned bit=0;bit<64;++bit) if (b[a+4+bit/8]&(0x80>>(bit%8))) flags.push_back(detail::tapealert_name(bit+1));

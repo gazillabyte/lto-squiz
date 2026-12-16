@@ -4,15 +4,15 @@
 
 LTO Squiz is an open-source toolkit for reading LTO cartridge memory. Use the Windows desktop client with an RFID reader, or the Windows/Linux CLI with stand-alone tape drives and libraries. Explore cartridge identity, usage and LTFS metadata, save `.squiz` reports and share the results with your own applications.
 
-Version **1.0.4** · Copyright (c) 2026 **GazillaByte** · [MIT license](LICENSE)
+Version **1.0.5** · Copyright (c) 2026 **GazillaByte** · [MIT license](LICENSE)
 
 [User guide / Wiki](https://github.com/gazillabyte/lto-squiz/wiki) · [Security policy](SECURITY.md)
 
-Version 1.0.4 adds an optional unassigned tape list on desktop and CLI. The desktop can find a scanner after launch and keep a readable report when a cartridge cannot be updated. See the [complete release notes](CHANGELOG.md).
+Version 1.0.5 uses the same cartridge memory decoder for RFID scans and supported IBM tape drives. Browse saved reports in the desktop app, group tabs by LTO generation and see the generation of unassigned tapes on desktop and CLI. See the [complete release notes](CHANGELOG.md).
 
 ## Tape-drive and library CLI
 
-Use `lto-squiz` on Linux or `lto-squiz-cli.exe` on Windows to read standard MAM attributes through a stand-alone tape drive, save UTF-8 JSON and optionally POST it to an HTTPS endpoint. A library scan can inventory occupied storage slots, load each cartridge into a selected drive, read its MAM and return it to its original slot before continuing.
+Use `lto-squiz` on Linux or `lto-squiz-cli.exe` on Windows to read raw CM through a compatible IBM ULT3580 tape drive, save UTF-8 JSON and optionally POST it to an HTTPS endpoint. A library scan can inventory occupied storage slots, load each cartridge into a selected drive, read its CM and return it to its original slot before continuing.
 
 ```bash
 # Interactive device selection; finish by saving a YAML configuration.
@@ -22,7 +22,7 @@ lto-squiz
 lto-squiz -c lto-squiz.yaml
 ```
 
-The curses helper discovers libraries and tape drives and saves device selection, one or more drive mappings, barcode filtering, report paths and optional HTTP settings using yaml-cpp. Use arrow keys for choices, Space to select drives and Enter to continue. A sole library or drive is selected automatically and shown on a confirmation screen. Read-only is the default: cartridges can be loaded, moved, read and returned, while writing our user data to CM is disabled. A library scan cycles matching storage tapes through selected drives and returns them to a verified storage slot. Optional `move_media: false` independently limits reads to already-loaded tapes. Explicit opt-in can record a Squiz barcode and scan UUID/timestamp in CM, with ownership checks and readback verification. Tape-data writes remain disabled. See the [CLI guide](cli.md). Standard drive access supplies logical MAM attributes; unavailable RFID chip IDs and raw usage-history pages are omitted.
+The curses helper discovers libraries and tape drives and saves device selection, one or more drive mappings, barcode filtering, report paths and optional HTTP settings using yaml-cpp. Use arrow keys for choices, Space to select drives and Enter to continue. A sole library or drive is selected automatically and shown on a confirmation screen. Read-only is the default: cartridges can be loaded, moved, read and returned, while writing our user data to CM is disabled. A library scan cycles matching storage tapes through selected drives and returns them to a verified storage slot. Optional `move_media: false` independently limits reads to already-loaded tapes. Explicit opt-in can record a Squiz barcode and scan UUID/timestamp in CM, with ownership checks and readback verification. Tape-data writes remain disabled. See the [CLI guide](cli.md). The CLI reads live cartridge memory on IBM ULT3580 drives using SCSI `READ BUFFER` (05h or 20h). It checks the header and requires a complete raw image. Unsupported drives and failed reads produce no report or upload.
 
 ![LTO Squiz showing cartridge tabs, LTFS badges, mount history and a scan notification](docs/images/lto-squiz.png)
 
@@ -43,13 +43,13 @@ The Windows desktop and Windows/Linux CLI call exactly the same `CmDecoder::crea
 
 - `metadata` records the scanner/model, schema/software versions, generated event UUID, UTC epoch creation time and observed read/update/leader states. Update and leader observations use true, false, unknown or inapplicable.
 - `tape.app.ltfs` and `tape.app.squiz` contain recognized application records. Standard host labels are decoded by name even without LTFS. Unknown application records retain attribute IDs, formats and exact payload bytes under `tape.app.unknown` for future support.
-- Only available cartridge fields are emitted. RFID raw images can contain mount-statistics pages unavailable through logical SCSI MAM. Missing CMIDs or statistics are never invented.
+- Only available cartridge fields are emitted. RFID and SCSI use the same decoder for mount-statistics pages. A scan without a verified CM-ID fails before saving or uploading.
 - Host device paths, current drive identifiers, changer/slot information, external barcode fallbacks and drive-dependent vendor enrichment are excluded from reports. Operational device information remains in logs.
 - Desktop grids display epoch timestamps in the local timezone; saved JSON and HTTP payloads retain integer UTC epoch seconds. LTFS date text without a timezone stays unchanged.
 
 The common `parse_json()` checks structural landmarks without depending on field order or validating every optional value. For schema details and migration from the previous root `ltfs` / `tape.squiz` paths, see the [report guide](docs/wiki/Reports-and-JSON.md) and [endpoint specification](endpoint-license.md). Receivers must support the updated metadata and application layout.
 
-A verified CMID names a report `<CMID>.squiz`. Tape-drive reports without a verified CMID use `scan-<event UUID>.squiz`, retaining separate scans without relying on external library barcodes.
+Every report requires `tape.cm.chipid` in RF byte order, formatted as eight uppercase hexadecimal characters. Each scan replaces the local `<CMID>.squiz` file for that chip and receives a distinct event UUID.
 
 ## Inexpensive reader hardware
 

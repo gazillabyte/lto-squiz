@@ -23,11 +23,13 @@ The last attempted CMID is remembered for the running session. RF loss, moving/r
 ## Tabs, grids and progress
 
 - New cartridges appear as angled Visual Studio-style tabs; repeat scans refresh the corresponding view.
+- Use the down arrow at the right of the tab strip to choose an LTO generation and then a CM ID. The selected tape becomes the first tab. Open tabs without generation data appear under **Unknown generation**.
 - LTFS tapes have a tab badge when LTFS metadata is positively recognized.
 - Select a property to read its description below the grid. Friendly resource-based labels are independent of lowercase JSON keys.
 - Manufacturer icons appear beside values; numeric values use thousands separators.
 - Usage mount groups start collapsed. Available mount counts label the recorded history.
 - Drag a tab out, or use **View > Detach current tab**, to open `LTO Squiz [CMID]`. The main tabbed window remains even if it has no tabs. The progress/control area belongs to that tabbed window.
+- Drag a detached window by its title bar onto the tab strip. When the title says **Release to return to tabs**, release the mouse to restore the tape as the first tab. This also works with an empty strip.
 - Operation-coloured progress and text show reading and report processing, including HTTP and DLL status.
 
 ## Tray and window controls
@@ -38,10 +40,10 @@ The last attempted CMID is remembered for the running session. RF loss, moving/r
 | Check now | Force a full read of the present cartridge. |
 | Options > Connection settings... | Configure optional HTTPS delivery. |
 | Options > Poll interval | Set 5, 10, 20 or 30 seconds. |
-| Options > Update Squiz CM user data | Explicitly enable/disable verified Squiz updates; default off. |
-| Unassigned tapes | View the startup list when a list URL is configured. |
-| Refresh tape list | Request the latest list for the current account. |
-| Open reports folder | Find saved `.squiz` files. |
+| Options > Enable Squiz CM updates / Disable Squiz CM updates | The command displays the available action. Updates default to off. |
+| Unassigned tapes > View unassigned tapes | Browse screen 104 by manufacturer when a list URL is configured. |
+| Unassigned tapes > Refresh unassigned tapes | Request the latest list for the current account. |
+| Saved reports | Browse saved reports by manufacturer or another heading and open selected files in tabs. |
 | Open discovery log | Read timestamped diagnostics. A read-failure balloon also opens this log when clicked. |
 | Close all windows | Close report windows while the background scanner continues. |
 | Help > About... | Show name, copyright, build date and source URL in a property grid. |
@@ -64,3 +66,7 @@ The desktop uses the exact same complete-report creator as the Windows/Linux CLI
 Scan, last-scan and dispatch epoch timestamps display in the local timezone with an offset. Saved `.squiz` files and uploaded JSON retain integer UTC epoch seconds. LTFS date text without a recorded timezone is left unchanged. Opening a saved report does not create a new scan event or rewrite its timestamps.
 
 The format now places scanner/model, schema/software version, event UUID and creation time under `metadata`; LTFS and Squiz move to `tape.app.ltfs` and `tape.app.squiz`. Configure receiving systems for these paths before enabling uploads. Host/library enrichment fields are no longer included.
+
+### Polling preference
+
+Windows stores the poll interval in `HKCU\Software\GazillaByte\LTO Squiz\PollSeconds`. The desktop imports the previous `pollSeconds` setting from `settings.json` automatically.

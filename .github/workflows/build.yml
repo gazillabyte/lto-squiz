@@ -139,7 +139,7 @@ jobs:
 
   linux-rpm:
     runs-on: ubuntu-24.04
-    container: rockylinux:9
+    container: quay.io/rockylinux/rockylinux:9
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -171,7 +171,7 @@ jobs:
 
   linux-fedora:
     runs-on: ubuntu-24.04
-    container: fedora:44
+    container: registry.fedoraproject.org/fedora:44
     timeout-minutes: 40
     steps:
       - name: Install Fedora build and review tools

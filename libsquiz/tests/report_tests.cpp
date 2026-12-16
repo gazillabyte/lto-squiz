@@ -46,20 +46,29 @@ int main() {
             {0x0801,text("LTFS",32)}};
         squiz::ReportMetadata metadata;metadata.scanner="Synthetic reader";metadata.schema_version="1.0";
         const squiz::CmDecoder decoder;
-        const auto create=[&](const squiz::MamAttributes& data){
-            return decoder.parse_json(decoder.create_json(squiz::CmRead{std::map<uint8_t,squiz::MamAttributes>{{0,data}},{}},metadata));
-        };
+        Bytes raw(4096);raw[0]=1;raw[1]=2;raw[2]=3;raw[3]=4;raw[4]=4;raw[5]=4;raw[7]=1;
+        const auto report=decoder.parse_json(decoder.create_json(squiz::CmRead{raw,{}},metadata));
+        require(report["metadata"]["scantimestamp"].is_number_integer(),"Creation timestamp must be epoch seconds");
+        require(report["metadata"]["creator"]=="LTO Squiz","Envelope changed");
+        auto invalid=report;
+        invalid["tape"].erase("cm");invalid["tape"]["serial"]="01020304";
+        rejects([&]{decoder.parse_json(invalid.dump());});
+        invalid["tape"]["cm"]=Json::object();
+        rejects([&]{decoder.parse_json(invalid.dump());});
+        for(const auto& value:Json::array({nullptr,1234,"","0000","ABCD12345","ABCDEF0Z","abcdef01"})){
+            invalid["tape"]["cm"]["chipid"]=value;
+            rejects([&]{decoder.parse_json(invalid.dump());});
+        }
+        const auto create=[&](const squiz::MamAttributes& data){return decoder.decode_mam_attributes(data);};
         const auto minimal=create(attributes);
-        require(minimal["metadata"]["scantimestamp"].is_number_integer(),"Creation timestamp must be epoch seconds");
-        require(minimal["metadata"]["creator"]=="LTO Squiz","Envelope changed");
         require(minimal["tape"]["manufacturer"]=="TEST" && minimal["tape"]["usagecount"]=="5","MAM fields lost");
         require(!minimal.contains("source") && !minimal.contains("vendor") && !minimal.contains("barcode"),"External enrichment leaked");
-        require(!minimal["tape"]["cm"].contains("chipid"),"SCSI report invented RF identity");
+        require(!minimal["tape"].value("cm",Json::object()).contains("chipid"),"SCSI report invented RF identity");
         attributes[0x0806]=text("MAM",32);
         require(create(attributes)["barcode"]["value"]=="MAM","CM barcode lost");
         attributes[0x0405].bytes={0x46};
         require(!create(attributes)["tape"].value("app",Json::object()).contains("ltfs"),"LTFS emitted for LTO-4");
-        rejects([&]{create({});});
+        rejects([&]{decoder.parse_json(minimal.dump());});
         auto malformed=response(attributes);malformed.pop_back();
         rejects([&]{decoder.parse_mam_attributes(malformed);});
         malformed=response(attributes);malformed.insert(malformed.end(),{4,5,0,0,1,0x46});

@@ -8,6 +8,7 @@
  */
 // Synthetic SCSI replies only. No hardware or captured cartridge data.
 #include "cli_report.h"
+#include "cm_page_fixtures.h"
 #include "json_upload.h"
 #include <squiz/application_data.hpp>
 #include <algorithm>
@@ -123,39 +124,70 @@ public:
 };
 Inquiry drive_info(){return {"TEST","TAPE DRIVE","0001","DRIVE01",1,{}};}
 LibraryOptions options(){LibraryOptions o;o.drive_element=100;o.execute=true;o.cm_only=false;o.allow_full_load=true;return o;}
+class RawDrive final:public Device {
+public:
+    Bytes memory=cm_fixture::fixture(true);
+    bool alias{},changed{},short_read{},attention{};
+    int calls{};
+    Reply execute(const Bytes& cdb,size_t count,unsigned) override {
+        ++calls;
+        check(cdb==Bytes({0x3C,2,cdb.at(2),0,0,0,0,uint8_t(count>>8),uint8_t(count),0}),"Unexpected raw CM command");
+        if(attention)return failure(6,0x28);
+        if(alias && cdb[2]==5)return failure(5,0x24);
+        check(cdb[2]==(alias?0x20:5) && (count==32 || count==memory.size()),"Wrong CM buffer or size");
+        Bytes data(memory.begin(),memory.begin()+count);
+        if(count>32 && changed){data[0]^=1;data[4]^=1;}
+        if(count>32 && short_read)data.pop_back();
+        return {data,{},0};
+    }
+};
 void test_reports(){
-    auto attributes=attrs();auto report=cli::make_report(attributes,"Synthetic drive");
-    check(std::filesystem::path(cli::report_filename(report)).extension()==".squiz","CLI report extension must be .squiz");
-    ReportMetadata metadata;metadata.scanner="Synthetic drive";metadata.schema_version="1.0";
-    metadata.software_version=report["metadata"]["softwareversion"].get<std::string>();
-    metadata.transport=ScanTransport::Scsi;metadata.read_status=ReadStatus::Complete;metadata.cm_updated=TruthValue::False;
-    const auto common=CmDecoder{}.parse_json(CmDecoder{}.create_json(CmRead{std::map<uint8_t,MamAttributes>{{0,attributes}},report.dump()},metadata));
-    check(common==report,"CLI output diverged from the common CM-to-JSON method");
-    check(report["metadata"]["creator"]=="LTO Squiz" && report["tape"]["ltogeneration"]==6,"MAM report fields wrong");
-    check(report["tape"]["usagecount"]=="5" && report["tape"]["manufacturer"]=="TEST","MAM counters/manufacturer wrong");
-    check(report["tape"]["app"]["ltfs"]["isltfs"]==true && !report["tape"]["cm"].contains("chipid"),"LTFS or unavailable chip identity wrong");
-    check(cli::cm_read_summary(report)=="CM read: LTFS: detected; Squiz CM data: not detected","Verbose LTFS summary wrong");
+    rejects([]{cli::raw_reader(drive_info());},"Unidentified drive allowed IBM commands");
+    auto read=cli::raw_reader({"IBM","ULT3580-HH5","0001","TEST",1,{}});
+    RawDrive drive;
+    auto report=cli::make_report(read(drive),"Synthetic drive");
+    check(cli::report_filename(report)=="01020304.squiz","Wrong CMID filename");
+    auto fields=report;fields.erase("metadata");
+    check(fields==CmDecoder{}.decode(drive.memory) && fields["usage"][0]["stats"].size()==10,
+        "SCSI data differs from RFID or lost mount statistics");
+    auto refreshed=cli::make_report(read(drive),"Synthetic drive",TruthValue::False,report.dump());
+    check(refreshed["metadata"]["cmupdated"]==true && refreshed["metadata"]["eventid"]==report["metadata"]["eventid"],"Update lost event identity");
+    drive.alias=true;drive.memory=cm_fixture::fixture(false);
+    check(read(drive)==drive.memory,"Buffer alias failed");
+    drive.changed=true;rejects([&]{read(drive);},"Changed chip accepted");drive.changed=false;
+    drive.short_read=true;rejects([&]{read(drive);},"Short image accepted");drive.short_read=false;
+    drive.memory[4]^=1;rejects([&]{read(drive);},"Bad CMID check byte accepted");
+    drive.attention=true;drive.calls=0;rejects([&]{read(drive);},"Unit attention ignored");
+    check(drive.calls==1,"Retried a possible media change");
+    rejects([&]{cli::make_report(mam(),"Synthetic drive");},"Logical attributes accepted as raw CM");
+    auto missing=report;missing["tape"]["cm"].erase("chipid");
+    rejects([&]{cli::report_filename(missing);},"Missing chip ID used for filename");
+    auto attributes=attrs();
+    auto logical=CmDecoder{}.decode_mam_attributes(attributes);
+    check(logical["tape"]["ltogeneration"]==6,"MAM report fields wrong");
+    check(logical["tape"]["usagecount"]=="5" && logical["tape"]["manufacturer"]=="TEST","MAM counters/manufacturer wrong");
+    check(logical["tape"]["app"]["ltfs"]["isltfs"]==true && !logical["tape"]["cm"].contains("chipid"),"LTFS or unavailable chip identity wrong");
+    check(cli::cm_read_summary(logical)=="CM read: LTFS: detected; Squiz CM data: not detected","Verbose LTFS summary wrong");
     auto with_squiz=attributes;ApplicationData squiz_data;squiz_data.barcode="SYNTH001";
     with_squiz[squiz_attribute_id]={0,encode_application_data(squiz_data)};
-    check(cli::cm_read_summary(cli::make_report(with_squiz,"Synthetic drive"))==
+    check(cli::cm_read_summary(CmDecoder{}.decode_mam_attributes(with_squiz))==
         "CM read: LTFS: detected; Squiz CM data: present","Verbose Squiz summary wrong");
     with_squiz[0x0405].bytes={0x46};
-    check(cli::cm_read_summary(cli::make_report(with_squiz,"Synthetic drive"))==
+    check(cli::cm_read_summary(CmDecoder{}.decode_mam_attributes(with_squiz))==
         "CM read: LTFS: not detected; Squiz CM data: present","Independent Squiz/LTFS detection wrong");
     with_squiz[squiz_attribute_id].bytes[0]^=1;
-    check(cli::cm_read_summary(cli::make_report(with_squiz,"Synthetic drive"))==
+    check(cli::cm_read_summary(CmDecoder{}.decode_mam_attributes(with_squiz))==
         "CM read: LTFS: not detected; Squiz CM data: not detected","Invalid Squiz data reported as present");
     attributes[0x0405].bytes={0x46};auto old=CmDecoder().decode_mam_attributes(attributes);check(!old.value("tape",nlohmann::ordered_json::object()).value("app",nlohmann::ordered_json::object()).contains("ltfs"),"LTO-4 must not expose LTFS");
-    attributes.erase(0x0401);auto missing=cli::make_report(attributes,"Synthetic drive");check(cli::report_filename(missing).rfind("scan-",0)==0,"Missing serial fallback wrong");
     auto hostile=report;hostile["tape"]["serial"]="../../CON:bad\\name";
     const auto filename=cli::report_filename(hostile);check(filename.find_first_of("/\\:")==std::string::npos,"Unsafe filename");
-    auto newer=cli::make_report(attrs(),"Another scanner");
+    auto newer=cli::make_report(cm_fixture::fixture(true),"Another scanner");
     check(!report.contains("source") && !report.contains("vendor"),"CLI host enrichment was not removed");
-    check(cli::report_filename(newer)!=cli::report_filename(report),"Reports without CMID must not overwrite one another");
+    check(cli::report_filename(newer)==cli::report_filename(report),"Same chip must reuse its filename");
     const auto dir=std::filesystem::temp_directory_path()/report["metadata"]["eventid"].get<std::string>();
     try {
         auto first=cli::save_report(report,dir);auto second=cli::save_report(newer,dir);
-        check(first!=second && std::filesystem::exists(first) && std::filesystem::exists(second),"Separate scans lost");
+        check(first==second && std::filesystem::exists(second),"CMID file was not replaced");
         std::ifstream in(second);cli::Json saved;in>>saved;
         check(saved==newer,"Saving changed cartridge report");
     }catch(...){std::filesystem::remove_all(dir);throw;}std::filesystem::remove_all(dir);

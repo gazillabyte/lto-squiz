@@ -31,8 +31,19 @@ JsonGridNode node(const std::string& name,const Json& value,const std::string& p
     return result;
 }
 }
+unsigned json_grid_generation(const std::vector<JsonGridNode>& nodes) {
+    unsigned generation=0;
+    for (const auto& section:nodes) {
+        if (section.name=="tape") for (const auto& field:section.children)
+            if (field.name=="ltogeneration" && field.numeric) {
+                const auto parsed=std::from_chars(field.value.data(),field.value.data()+field.value.size(),generation);
+                if (parsed.ec!=std::errc{} || parsed.ptr!=field.value.data()+field.value.size()) generation=0;
+            }
+    }
+    return generation;
+}
 bool json_grid_is_ltfs(const std::vector<JsonGridNode>& nodes) {
-    bool marker=false; unsigned generation=0;
+    bool marker=false;
     // Current reports nest applications under tape; retain old saved-file badges.
     for(const auto& section:nodes) if(section.name=="tape")
         for(const auto& app:section.children) if(app.name=="app")
@@ -43,13 +54,8 @@ bool json_grid_is_ltfs(const std::vector<JsonGridNode>& nodes) {
     for (const auto& section:nodes) {
         if (section.name=="ltfs") for (const auto& field:section.children)
             if (field.name=="isltfs" && field.boolean && field.value=="true") marker=true;
-        if (section.name=="tape") for (const auto& field:section.children)
-            if (field.name=="ltogeneration" && field.numeric) {
-                const auto parsed=std::from_chars(field.value.data(),field.value.data()+field.value.size(),generation);
-                if (parsed.ec!=std::errc{} || parsed.ptr!=field.value.data()+field.value.size()) generation=0;
-            }
     }
-    return marker && generation>=5;
+    return marker && json_grid_generation(nodes)>=5;
 }
 std::string json_grid_display_value(const JsonGridNode& node) {
     auto value=node.value;

@@ -11,7 +11,6 @@
 #include <map>
 #include <string>
 #include <vector>
-#include <variant>
 #include <nlohmann/json.hpp>
 namespace squiz {
 /** @brief One logical SCSI MAM descriptor and its original access metadata.
@@ -42,24 +41,28 @@ struct ReportMetadata {
     TruthValue cm_updated{TruthValue::Unknown};
     TruthValue leader_loaded{TruthValue::Unknown};
 };
-/** @brief Acquired cartridge bytes/attributes, never host/library enrichment.
- * @details Raw RFID images and logical MAM partition maps are distinct formats.
+/** @brief Complete raw cartridge memory in RF order, from any transport.
+ * @details Logical MAM attributes alone cannot establish chip identity.
  * previous_report is supplied only when refreshing this same scan after a verified
  * update; its generated event identity is preserved by the common creator.
  */
 struct CmRead {
-    std::variant<std::vector<uint8_t>,std::map<uint8_t,MamAttributes>> data;
+    std::vector<uint8_t> data;
     std::string previous_report;
 };
 // Portable, stateless interpretation shared by applications and integrations.
 // Reader transports supply bytes; this library interprets them and creates JSON.
 class CmDecoder final {
 public:
+    /// Validate header check byte, transponder type and capacity; return usable bytes.
+    static size_t raw_image_size(const std::vector<uint8_t>& header);
+    /// Require exactly eight uppercase hexadecimal characters in tape.cm.chipid.
+    static std::string require_chip_id(const nlohmann::ordered_json& report);
     /** @brief Parse UTF-8 report JSON and check its structural landmarks.
      * @param json Report text, not a filename or raw cartridge image.
      * @return Parsed object with original values preserved.
      * @details Checks metadata identity/time and tape objects plus the shapes of
-     * optional CM/application/usage sections. This is not exhaustive field/schema
+     * required CM identity and optional application/usage sections. This is not exhaustive field/schema
      * validation and does not establish authenticity or hardware read success.
      * @throws std::exception On invalid JSON, missing landmarks or wrong section types.
      */

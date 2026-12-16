@@ -26,7 +26,7 @@ int main(int argc,char** argv){
             output["tapes"]=nlohmann::json::array();
             try{
                 const auto tapes=squiz::fetch_unassigned({request.url,request.user,request.password,request.ca_bundle});
-                for(const auto& tape:tapes)output["tapes"].push_back({tape.uuid,tape.manufacturer,tape.manufacturedate,tape.barcode});
+                for(const auto& tape:tapes)output["tapes"].push_back({tape.uuid,tape.cmid,tape.manufacturer,tape.manufacturedate,tape.barcode,tape.generation});
                 output["success"]=true;
             }catch(const std::exception& e){output["success"]=false;output["error"]=e.what();}
             std::cout<<output.dump()<<'\n';

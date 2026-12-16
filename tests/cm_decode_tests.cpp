@@ -23,30 +23,31 @@ void require_lowercase_keys(const nlohmann::ordered_json& value) {
     }
     else if (value.is_array()) for (const auto& field:value) require_lowercase_keys(field);
 }
-Bytes unhex(const std::string& text) {
-    Bytes b;
-    for (size_t p=0;p<text.size();p+=2) b.push_back(static_cast<uint8_t>(std::stoul(text.substr(p,2),nullptr,16)));
-    return b;
-}
-void place(Bytes& memory,size_t at,const char* text) {
-    const auto bytes=unhex(text); std::copy(bytes.begin(),bytes.end(),memory.begin()+at);
-}
-Bytes fixture(bool modern) {
-    Bytes b(modern?16320:4096);
-    b[0]=1;b[1]=2;b[2]=3;b[3]=4;b[4]=4;b[5]=modern?16:4;b[7]=modern?3:1;
-    place(b,36,modern?modern_protected_table:legacy_protected_table);
-    place(b,64,modern?modern_manufacturer:legacy_manufacturer);
-    place(b,128,modern?modern_unprotected_table:legacy_unprotected_table);
-    place(b,160,modern?modern_status:legacy_status);
-    place(b,modern?256:192,modern?modern_usage:legacy_usage);
-    return b;
-}
+using namespace cm_fixture;
 int main(int argc,char** argv) {
     try {
         if (argc==2 || argc==4 || (argc==6 && std::string(argv[2])=="--rfid-sample")) {
             std::ifstream input(argv[1],std::ios::binary);
             if (!input) throw std::runtime_error("Cannot open CM sample");
             Bytes b(std::istreambuf_iterator<char>(input),{});
+            if(argc==4 && std::string(argv[2])=="--replay-scsi"){
+                // Reinterpret a local read-only capture without a new mount or event.
+                std::ifstream prior(argv[3],std::ios::binary);
+                const std::string previous(std::istreambuf_iterator<char>(prior),{});
+                const squiz::CmDecoder decoder;
+                const auto info=decoder.parse_json(previous).at("metadata");
+                require(info.at("transport")=="scsi" && info.at("cmupdated")==false &&
+                    info.at("readstatus")=="complete","Expected a complete read-only SCSI report");
+                squiz::ReportMetadata metadata;
+                metadata.scanner=info.at("scanner").get<std::string>();
+                metadata.schema_version=info.at("schemaversion").get<std::string>();
+                metadata.software_version=info.at("softwareversion").get<std::string>();
+                metadata.transport=squiz::ScanTransport::Scsi;metadata.read_status=squiz::ReadStatus::Complete;
+                metadata.cm_updated=squiz::TruthValue::False;
+                metadata.leader_loaded=info.at("leaderloaded")==true?squiz::TruthValue::True:
+                    info.at("leaderloaded")==false?squiz::TruthValue::False:squiz::TruthValue::Unknown;
+                std::cout<<decoder.create_json(squiz::CmRead{b,previous},metadata);return 0;
+            }
             if(argc==6){
                 squiz::ReportMetadata metadata;metadata.scanner=argv[3];metadata.schema_version=argv[4];
                 metadata.software_version=argv[5];
@@ -169,6 +170,19 @@ int main(int argc,char** argv) {
             require(!result.contains("usage"),"Bad usage checksum must reject its counters");
             if (modern) require(!result["tape"].contains("usagecount"),"Modern status must be corroborated by a checked usage snapshot");
         }
+        // Synthetic LTO-5 status v3, usage v1 and checked MAM001 barcode.
+        auto gen5=fixture(true);gen5.resize(8160);gen5[5]=8;gen5[7]=2;
+        place(gen5,128,gen5_table);place(gen5,160,gen5_status);place(gen5,224,gen5_usage);
+        place(gen5,320,"020004204D414D3030310806002054455354202020202020202020202020202020202020202020202020202020200FFF0000");
+        place(gen5,1372,"D0DD2EE1");
+        const auto decoded=squiz::CmDecoder{}.decode(gen5);
+        require(decoded.at("tape").at("usagecount")=="35" && decoded.at("usage")[0]["pageversion"]==1 &&
+                decoded.at("usage")[0]["stats"]["threadcount"]==35 && decoded.at("barcode").at("value")=="TEST",
+                "LTO-5 status, history or MAM001 barcode missing");
+        gen5[256]^=1;gen5[335]^=1;
+        const auto damaged=squiz::CmDecoder{}.decode(gen5);
+        require(!damaged.contains("usage") && !damaged["tape"].contains("usagecount") && !damaged.contains("barcode"),
+                "Damaged LTO-5 pages were trusted");
         auto mam_memory=fixture(true);
         place(mam_memory,128,mam_unprotected_table);place(mam_memory,160,ring_status);
         place(mam_memory,352,ring_second_usage);place(mam_memory,512,mam002_page);
