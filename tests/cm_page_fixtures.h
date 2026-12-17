@@ -71,4 +71,20 @@ inline Bytes fixture(bool modern) {
     place(b,modern?256:192,modern?modern_usage:legacy_usage);
     return b;
 }
+
+/// Synthetic one-hot identifiers and published lengths. These do not assert
+/// that the manufacturer page revision is identical on all physical media.
+inline Bytes generation_image(unsigned generation) {
+    constexpr size_t sizes[]={4096,4096,4096,8160,8160,16320,16320,16320,32640,32736};
+    constexpr const char* checks[]={"4f3ae7b3","b931b099","48271ecd","b70b5f65","5453dd28","8fe3c4b2","249ef69b","6f6492c9","9e4cbd0c","06dd04fa"};
+    auto image=fixture(true);
+    image.resize(sizes[generation-1]);
+    image[5]=generation<=3?4:generation<=5?8:generation<=8?16:32;
+    image[7]=generation<=3?1:generation<=5?2:3;
+    const unsigned type=1u<<(generation-1);
+    image[86]=static_cast<uint8_t>(type>>8);image[87]=static_cast<uint8_t>(type);
+    place(image,124,checks[generation-1]);
+    image.back()=0xAB;
+    return image;
+}
 }

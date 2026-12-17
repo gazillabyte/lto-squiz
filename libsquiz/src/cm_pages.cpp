@@ -9,6 +9,7 @@
 // Layout adaptation from LTO-CM-Analyzer, Copyright (c) 2019 Kevin (MIT),
 // and errolt's updated usage layout. See third_party/README.md and licenses.
 #include <squiz/decoder.hpp>
+#include <squiz/cm_geometry.hpp>
 #include <squiz/application_data.hpp>
 #include "mam_fields.hpp"
 #include <stdexcept>
@@ -21,7 +22,7 @@ namespace squiz {
 namespace {
 using Bytes = std::vector<uint8_t>;
 using Json = nlohmann::ordered_json;
-uint16_t be16(const Bytes& b, size_t p) { return static_cast<uint16_t>((b.at(p)<<8)|b.at(p+1)); }
+using geometry::be16;
 uint32_t be32(const Bytes& b, size_t p) {
     return (uint32_t(b.at(p))<<24)|(uint32_t(b.at(p+1))<<16)|(uint32_t(b.at(p+2))<<8)|b.at(p+3);
 }
@@ -45,55 +46,12 @@ std::optional<std::string> ascii(const Bytes& b, size_t p, size_t size) {
 void put_text(Json& object, const char* key, const Bytes& b, size_t p, size_t size) {
     if (auto value=ascii(b,p,size)) object[key]=*value;
 }
-uint8_t gf_mul(uint8_t a, uint8_t b) {
-    uint8_t result{};
-    while (b) { if (b&1) result^=a; a=static_cast<uint8_t>((a<<1)^((a&128)?0x11D:0)); b>>=1; }
-    return result;
-}
-uint8_t alpha(unsigned power) { uint8_t value=1; while (power--) value=gf_mul(value,2); return value; }
-bool check_bytes(const Bytes& b, size_t p, size_t size) {
-    if (size<4 || p>b.size() || size>b.size()-p) return false;
-    static const auto a201=alpha(201), a246=alpha(246);
-    std::array<uint8_t,4> r{};
-    for (size_t i=p;i<p+size-4;++i) {
-        const auto f=static_cast<uint8_t>(b[i]^r[0]);
-        r={static_cast<uint8_t>(r[1]^gf_mul(f,a201)),static_cast<uint8_t>(r[2]^gf_mul(f,a246)),
-            static_cast<uint8_t>(r[3]^gf_mul(f,a201)),f};
-    }
-    return std::equal(r.begin(),r.end(),b.begin()+p+size-4);
-}
-struct Page { uint16_t id; unsigned version; size_t address; size_t size; };
-struct Table { bool valid{}; size_t next{}; std::vector<Page> pages; };
-Table read_table(const Bytes& b, size_t start, bool allow_padding) {
-    Table result;
-    if (start>b.size() || b.size()-start<12) return result;
-    // Observed unprotected tables have one leading zero-version PAD descriptor.
-    // It precedes the checked table, rather than participating in its checksum.
-    if (allow_padding && be16(b,start)==0x0FFC) start+=4;
-    if (b.size()-start<12) return result;
-    const size_t first_page=be16(b,start+2);
-    if (first_page<start+12 || first_page>b.size()) return result;
-    std::set<uint16_t> ids;
-    size_t previous=first_page;
-    for (size_t p=start;p+8<=first_page;p+=4) {
-        const auto word=be16(b,p);
-        const auto id=static_cast<uint16_t>(word&0xFFF);
-        const size_t address=be16(b,p+2);
-        if (address<previous || address>b.size()) return {};
-        previous=address;
-        if (id==0xFFF) {
-            if ((word>>12)!=0 || !check_bytes(b,start,p+8-start)) return {};
-            result.valid=true; result.next=address; return result;
-        }
-        if (id>=0xFFC) continue;
-        const size_t next=be16(b,p+6);
-        if (address<first_page || next<address || next>b.size() || next-address<8 || !ids.insert(id).second) return {};
-        const size_t length=be16(b,address+2);
-        if (length<8 || length>next-address || be16(b,address)!=word) return {};
-        result.pages.push_back({id,static_cast<unsigned>(word>>12),address,length});
-    }
-    return {};
-}
+using geometry::check_bytes;
+using geometry::read_table;
+using geometry::Page;
+using geometry::Table;
+using geometry::gf_mul;
+using geometry::alpha;
 bool valid_date(const std::string& value) {
     if (value.size()!=8 || value.find_first_not_of("0123456789")!=std::string::npos) return false;
     const int year=std::stoi(value.substr(0,4)), month=std::stoi(value.substr(4,2)), day=std::stoi(value.substr(6,2));
@@ -127,8 +85,13 @@ std::optional<MamAttributes> mam_page(const Bytes& b,const Page& page) {
     // Observed MAM001 and MAM002 layouts: checked application page, six-byte signature,
     // then big-endian ID/length descriptors and a 0x0FFF/0 terminator.
     if (page.size<18) return {};
-    const char* signature=page.version==0 && page.size==1056?"MAM001":page.version==1?"MAM002":nullptr;
-    if (!signature || !std::equal(signature,signature+6,b.begin()+page.address+4)) return {};
+    // The page descriptor version and MAM signature are independent. IBM HH5
+    // also stores partitioned MAM002 records in the 1056-byte v0 LTO-5 page.
+    const auto signature=b.begin()+page.address+4;
+    const bool compact=page.version==0 && page.size==1056;
+    const bool mam001=compact && std::equal(signature,signature+6,"MAM001");
+    const bool mam002=(compact || page.version==1) && std::equal(signature,signature+6,"MAM002");
+    if (!mam001 && !mam002) return {};
     const size_t end=page.address+page.size-4;
     MamAttributes result;
     for (size_t p=page.address+10;p+4<=end;) {
@@ -267,13 +230,18 @@ RawApplicationPlan plan_raw_application_update(const Bytes& memory,const Applica
     if(raw_squiz_payload(b)!=payload || !verified.page)throw std::runtime_error("Planned CM update failed validation");
     return plan;
 }
-MamAttributes CmDecoder::decode_mam_pages(const Bytes& b) const {
+MamAttributes CmDecoder::decode_mam_pages(const Bytes& b,bool& rejected) const {
     const auto protected_table=read_table(b,36,false);
     if (!protected_table.valid) return {};
     const auto table=read_table(b,protected_table.next,true);
     if (!table.valid) return {};
-    for (const auto& page:table.pages) if (page.id==0x200 && check_bytes(b,page.address,page.size))
-        if (auto attributes=mam_page(b,page)) return *attributes;
+    for (const auto& page:table.pages) {
+        if (page.id!=0x200) continue;
+        if (check_bytes(b,page.address,page.size)) {
+            if (auto attributes=mam_page(b,page)) return *attributes;
+        }
+        rejected=true;
+    }
     return {};
 }
 Json CmDecoder::decode_pages(const Bytes& b) const {

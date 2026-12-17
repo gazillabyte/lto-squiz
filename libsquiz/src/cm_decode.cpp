@@ -7,6 +7,7 @@
  * Implementation keeps platform/transport side effects within this layer and propagates operation failures to its caller.
  */
 #include <squiz/decoder.hpp>
+#include <squiz/cm_geometry.hpp>
 #include <squiz/report.hpp>
 #include <squiz/application_data.hpp>
 #include "mam_fields.hpp"
@@ -207,14 +208,16 @@ size_t CmDecoder::raw_image_size(const Bytes& memory) {
     if (memory.size() < 32) throw std::runtime_error("Raw CM header is incomplete");
     if ((memory[0]^memory[1]^memory[2]^memory[3]) != memory[4]) throw std::runtime_error("Raw CM serial check byte is invalid");
     if (be16(memory,6)<1 || be16(memory,6)>3) throw std::runtime_error("Unsupported CM transponder type");
-    const auto nominal = size_t(memory[5])*1024;
-    if (nominal != 4096 && nominal != 8192 && nominal != 16384 && nominal != 32768) throw std::runtime_error("Unknown CM size");
-    return nominal == 4096 ? nominal : nominal/8192*8160;
+    return geometry::read_size(memory);
 }
 Json CmDecoder::decode(const Bytes& memory, const MamAttributes& supplied_attributes) const {
+    bool rejected=false;
+    return decode_image(memory,supplied_attributes,rejected);
+}
+Json CmDecoder::decode_image(const Bytes& memory,const MamAttributes& supplied_attributes,bool& rejected) const {
     if (memory.size()!=raw_image_size(memory)) throw std::runtime_error("Raw CM size does not match its usable capacity");
     const auto nominal=size_t(memory[5])*1024;
-    auto attributes=decode_mam_pages(memory);
+    auto attributes=decode_mam_pages(memory,rejected);
     for (const auto& [id,attribute]:supplied_attributes) attributes[id]=attribute;
     Json result = {{"CM",{{"chipId",hex(Bytes(memory.begin(),memory.begin()+4))},{"type",be16(memory,6)},
         {"byteCount",memory.size()},{"nominalCapacityBytes",nominal},
@@ -340,8 +343,11 @@ Json CmDecoder::parse_json(const std::string& text) const {
     return report;
 }
 std::string CmDecoder::create_json(const CmRead& input,const ReportMetadata& metadata) const {
-    const auto fields=decode(input.data);
-    auto report=with_metadata(fields,metadata);
+    bool rejected=false;
+    const auto fields=decode_image(input.data,{},rejected);
+    auto status=metadata;
+    if(rejected && status.read_status==ReadStatus::Complete) status.read_status=ReadStatus::Partial;
+    auto report=with_metadata(fields,status);
     if(!input.previous_report.empty()) {
         const auto previous=parse_json(input.previous_report);
         const auto old_tape=previous.at("tape"),new_tape=report.at("tape");

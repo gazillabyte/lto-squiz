@@ -1,22 +1,22 @@
 # Getting started
 
-## Downloads for 1.0.5
+## Downloads for 1.0.6
 
-Open the [1.0.5 release](https://github.com/gazillabyte/lto-squiz/releases/tag/v1.0.5). Packages are published after the Windows, Linux, Rocky/RHEL 9 and Fedora build/test jobs succeed.
+Open the [1.0.6 release](https://github.com/gazillabyte/lto-squiz/releases/tag/v1.0.6). Packages are published after the Windows, Linux, Rocky/RHEL 9 and Fedora build/test jobs succeed.
 
 | Download | Contents / installation |
 | --- | --- |
-| `lto-squiz-1.0.5-x64.zip` | Portable Windows desktop, CLI, reader worker, reader DLLs and callback template. Extract the complete archive. |
-| `lto-squiz-1.0.5-x64.msix` | Unsigned Windows package for signing and deployment. |
-| `lto-squiz-1.0.5-winget.zip` | WinGet manifest bundle referencing the matching portable ZIP. Catalog submission is separate. |
-| `lto-squiz-1.0.5-1.el9.x86_64.rpm` | CLI and man page for RHEL 9 / Rocky Linux 9. |
-| Fedora `.fc44.x86_64.rpm` and `.src.rpm` | CLI binary and source RPMs for Fedora 44. |
-| `lto-squiz-1.0.5-linux-x64.tar.gz` | Ubuntu 24.04 build with system-library dependencies; use the matching RPM on RHEL/Fedora. |
+| `lto-squiz-1.0.6-x64.zip` | Portable Windows desktop, CLI, reader worker, reader DLLs and callback template. Extract the complete archive. |
+| `lto-squiz-1.0.6-x64.msix` | Unsigned Windows package for signing and deployment. |
+| `lto-squiz-1.0.6-cli-winget.zip` | WinGet manifest bundle referencing the CLI-only ZIP. Catalog submission is separate. |
+| `lto-squiz-cli-1.0.6-1.el9.x86_64.rpm` | CLI and man page for RHEL 9 / Rocky Linux 9. |
+| Fedora `lto-squiz-cli` `.fc44.x86_64.rpm` and `.src.rpm` | CLI binary and source RPMs for Fedora 44. |
+| `lto-squiz-1.0.6-linux-x64.tar.gz` | Ubuntu 24.04 build with system-library dependencies; use the matching RPM on RHEL/Fedora. |
 | `SHA256SUMS.txt` | Checksums for the release packages. |
 
 ## Download for Windows
 
-For Windows x64, download the [portable ZIP](https://github.com/gazillabyte/lto-squiz/releases/download/v1.0.5/lto-squiz-1.0.5-x64.zip) and [checksums](https://github.com/gazillabyte/lto-squiz/releases/download/v1.0.5/SHA256SUMS.txt). Run `Get-FileHash .\lto-squiz-1.0.5-x64.zip -Algorithm SHA256` in PowerShell and compare the result with the ZIP entry. Extract the complete archive before starting the desktop app or CLI.
+For Windows x64, download the [portable ZIP](https://github.com/gazillabyte/lto-squiz/releases/download/v1.0.6/lto-squiz-1.0.6-x64.zip) and [checksums](https://github.com/gazillabyte/lto-squiz/releases/download/v1.0.6/SHA256SUMS.txt). Run `Get-FileHash .\lto-squiz-1.0.6-x64.zip -Algorithm SHA256` in PowerShell and compare the result with the ZIP entry. Extract the complete archive before starting the desktop app or CLI.
 
 The automatic build produces an unsigned MSIX. If a separate signed MSIX is listed, check its own checksum and verify the GazillaByte signature in Windows before installation.
 
@@ -34,14 +34,14 @@ The desktop and CLI require Windows 10 version 2004 or later, x64. Keep `lto-squ
 
 For RFID scanning, connect a supported reader and run `lto-squiz.exe`. For tape-drive or library scanning, run `lto-squiz-cli.exe` in a terminal. Device access may require an elevated terminal; editing configuration itself does not require elevation.
 
-The WinGet ZIP contains manifests, not a second executable installer. After extracting it, a local installation can use `winget install --manifest PATH_TO_VERSION_DIRECTORY` when local manifests are enabled on the PC. The manifest directory is `manifests/g/GazillaByte/LTOSquiz/1.0.5`; the exact matching release ZIP must be publicly available. Use the portable ZIP directly if local manifests are unavailable.
+WinGet package `GazillaByte.LTOSquiz.CLI` provides only `lto-squiz-cli.exe`. The manifest ZIP references `lto-squiz-cli-1.0.6-x64.zip`. After extracting it, a local installation can use `winget install --manifest PATH_TO_VERSION_DIRECTORY` when local manifests are enabled on the PC. The manifest directory is `manifests/g/GazillaByte/LTOSquiz/CLI/1.0.6`; the exact matching release ZIP must be publicly available. Use the portable ZIP directly if local manifests are unavailable.
 
 ## RHEL / Rocky Linux 9 and Fedora
 
 Download the RPM matching your distribution, then install it with dependencies:
 
 ```bash
-sudo dnf install ./lto-squiz-1.0.5-1.el9.x86_64.rpm
+sudo dnf install ./lto-squiz-cli-1.0.6-1.el9.x86_64.rpm
 lto-squiz --version
 man lto-squiz
 ```

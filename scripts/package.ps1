@@ -20,7 +20,11 @@ $version = (Get-Content -LiteralPath (Join-Path $projectRoot 'vcpkg.json') -Raw 
 if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'Expected a three-part release version.' }
 $portable = Join-Path $outputPath "lto-squiz-$version-x64.zip"
 Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $portable -Force
-& (Join-Path $PSScriptRoot 'package-winget.ps1') -Archive $portable -OutputDirectory (Join-Path $outputPath 'winget')
+# A portable WinGet installation extracts every file. Ship only the CLI and licenses.
+$cliArchive = Join-Path $outputPath "lto-squiz-cli-$version-x64.zip"
+$cliFiles = @('lto-squiz-cli.exe','LICENSE','licenses') | ForEach-Object { Join-Path $stage $_ }
+Compress-Archive -LiteralPath $cliFiles -DestinationPath $cliArchive -Force
+& (Join-Path $PSScriptRoot 'package-winget.ps1') -Archive $cliArchive -OutputDirectory (Join-Path $outputPath 'winget-cli')
 Copy-Item -LiteralPath (Join-Path $projectRoot 'packaging\AppxManifest.xml') -Destination $stage
 $manifestPath = Join-Path $stage 'AppxManifest.xml'
 [xml]$manifest = Get-Content -LiteralPath $manifestPath -Raw

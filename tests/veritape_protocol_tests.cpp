@@ -9,6 +9,7 @@
 #include "veritape_protocol.h"
 #include <algorithm>
 #include <iostream>
+#include "cm_page_fixtures.h"
 #include <stdexcept>
 using squiz::Bytes;
 void require(bool condition,const char* message) {if(!condition)throw std::runtime_error(message);}
@@ -16,6 +17,7 @@ Bytes hex(const char* text) {Bytes bytes;for(size_t i=0;text[i];i+=2)bytes.push_
 // Entirely synthetic identities and memory; never embed hardware captures.
 const std::array<uint8_t,4> chip{1,2,3,4};
 struct Fake {
+    Bytes image;
     std::vector<uint8_t> ops;bool extended{},missing{},changed{},bad_crc{},bad_block{},fail_mid{},swap_end{};unsigned block_zero{};
     Bytes operator()(const Bytes& packet) {
         require(packet.size()>=3,"Request missing CRC");const auto op=packet[0];ops.push_back(op);
@@ -27,6 +29,10 @@ struct Fake {
         Bytes response{op,static_cast<uint8_t>(index)};if(op==0x83)response.push_back(static_cast<uint8_t>(index>>8));
         auto data=Bytes(32,static_cast<uint8_t>(index));
         if(index==0) {std::copy(chip.begin(),chip.end(),data.begin());data[4]=1^2^3^4;data[5]=16;data[6]=0;data[7]=3;}
+        if(!image.empty()){
+            require(index*32u+32<=image.size(),"VeriTape requested excess blocks");
+            std::copy_n(image.begin()+index*32,32,data.begin());
+        }
         if(index==0){++block_zero;if(swap_end && block_zero>1)data[10]^=1;}
         if(bad_block)response[1]^=1;
         response.insert(response.end(),data.begin(),data.end());return squiz::veritape_frame(response);
@@ -35,6 +41,11 @@ struct Fake {
 int main() {
  try {
     require(squiz::veritape_frame({0x81})==hex("817FC4"),"CRC-A command does not match observed VeriTape packet");
+    for(unsigned generation:{9u,10u}){
+        Fake extended;extended.image=cm_fixture::generation_image(generation);
+        const auto result=squiz::read_veritape([&](const auto& p){return extended(p);},chip,true);
+        require(result.status==1 && result.memory==extended.image,"Incorrect extended VeriTape read");
+    }
     Fake reader;auto probe=squiz::probe_veritape([&](const auto& packet){return reader(packet);});
     require(probe.status==1 && probe.type==3 && probe.serial==chip,"VeriTape identity/header probe failed");
     require(reader.ops==std::vector<uint8_t>({0x81,0x92,0x82,0x90}),"Probe did not explicitly close read session");

@@ -134,7 +134,7 @@ public:
         check(cdb==Bytes({0x3C,2,cdb.at(2),0,0,0,0,uint8_t(count>>8),uint8_t(count),0}),"Unexpected raw CM command");
         if(attention)return failure(6,0x28);
         if(alias && cdb[2]==5)return failure(5,0x24);
-        check(cdb[2]==(alias?0x20:5) && (count==32 || count==memory.size()),"Wrong CM buffer or size");
+        check(cdb[2]==(alias?0x20:5) && (count==32 || count==memory.size() || (count==32640 && memory.size()==32736)),"Wrong CM buffer or size");
         Bytes data(memory.begin(),memory.begin()+count);
         if(count>32 && changed){data[0]^=1;data[4]^=1;}
         if(count>32 && short_read)data.pop_back();
@@ -144,6 +144,19 @@ public:
 void test_reports(){
     rejects([]{cli::raw_reader(drive_info());},"Unidentified drive allowed IBM commands");
     auto read=cli::raw_reader({"IBM","ULT3580-HH5","0001","TEST",1,{}});
+    for(unsigned generation=1;generation<=10;++generation){
+        RawDrive test;
+        test.memory=cm_fixture::generation_image(generation);
+        const auto data=read(test);
+        check(data==test.memory && test.calls==(generation==10?3:2),"Incorrect raw transfer length");
+        check(cli::make_report(data,"Synthetic drive")["tape"]["ltogeneration"]==generation,"Generation lost");
+        if(generation==10){
+            test.memory.resize(32640);
+            rejects([&]{cli::make_report(test.memory,"Synthetic drive");},"Short LTO-10 image accepted");
+            test.memory[124]^=1;
+            rejects([&]{cli::make_report(test.memory,"Synthetic drive");},"Guessed 32 KiB generation");
+        }
+    }
     RawDrive drive;
     auto report=cli::make_report(read(drive),"Synthetic drive");
     check(cli::report_filename(report)=="01020304.squiz","Wrong CMID filename");
@@ -152,6 +165,38 @@ void test_reports(){
         "SCSI data differs from RFID or lost mount statistics");
     auto refreshed=cli::make_report(read(drive),"Synthetic drive",TruthValue::False,report.dump());
     check(refreshed["metadata"]["cmupdated"]==true && refreshed["metadata"]["eventid"]==report["metadata"]["eventid"],"Update lost event identity");
+    // Synthetic LTO-5 v0 MAM002 with common and second-partition records.
+    // Check bytes computed independently for this fixed page and manufacturer.
+    {
+        using namespace cm_fixture;
+        RawDrive compact;
+        auto& image=compact.memory;
+        image.resize(8160);image[5]=8;image[7]=2;image[87]=16;
+        place(image,124,"5453dd28");
+        place(image,128,gen5_table);place(image,160,gen5_status);place(image,224,gen5_usage);
+        std::fill(image.begin()+320,image.end(),0);
+        place(image,320,"020004204D414D30303200070002000100071002000208010020");
+        std::fill_n(image.begin()+346,32,' ');
+        place(image,346,"4C544653");place(image,378,"17000080");
+        ApplicationData data;data.barcode="SYNTH001";
+        const auto payload=encode_application_data(data);
+        std::copy(payload.begin(),payload.end(),image.begin()+382);
+        place(image,510,"0FFF0000");place(image,1372,"2c1f425b");
+        auto scsi=cli::make_report(read(compact),"Synthetic drive");
+        ReportMetadata meta;meta.scanner="Synthetic RFID";meta.schema_version="1.0";
+        meta.transport=ScanTransport::Rfid;meta.read_status=ReadStatus::Complete;
+        const CmDecoder decoder;
+        auto rfid=decoder.parse_json(decoder.create_json(image,meta));
+        check(scsi["metadata"]["readstatus"]=="complete" && scsi["tape"]["ltogeneration"]==5 &&
+              scsi["tape"]["app"]["ltfs"]["isltfs"]==true &&
+              scsi["tape"]["app"]["squiz"]["barcode"]=="SYNTH001","Compact MAM002 lost application fields");
+        scsi.erase("metadata");rfid.erase("metadata");
+        check(scsi==rfid,"RFID and SCSI produced different compact MAM002 fields");
+        image[346]^=1;
+        const auto partial=cli::make_report(read(compact),"Synthetic drive");
+        check(partial.at("metadata").at("readstatus")=="partial" && !partial.at("tape").contains("app") &&
+              partial.contains("usage"),"Rejected application page silently accepted or lost usage");
+    }
     drive.alias=true;drive.memory=cm_fixture::fixture(false);
     check(read(drive)==drive.memory,"Buffer alias failed");
     drive.changed=true;rejects([&]{read(drive);},"Changed chip accepted");drive.changed=false;

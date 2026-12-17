@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.0.6 - 2026-12-17
+
+### Cartridge memory
+
+- Restore LTFS and Squiz fields for LTO-5 cartridges with a 1,056-byte version 0 MAM002 page. The shared decoder also accepts the existing MAM001 layout. Rescan affected tapes to recover missing fields in older reports.
+- Mark a scan partial when a listed application page fails validation. Preserve readable cartridge and mount information. The CLI warns and skips CM updates on partial scans.
+- Share transfer sizing across the IBM SCSI CLI, Kmoon and VeriTape readers. Use the checked manufacturer page to distinguish 32,640-byte LTO-9 images from 32,736-byte LTO-10 images. Reject uncertain 32 KiB layouts and truncated transfers.
+- Add synthetic transfer tests for LTO-1 through LTO-10, extended RFID reads and matching RFID/SCSI application data. Physical LTO-9 and LTO-10 qualification remains outstanding. RF write support is unchanged.
+
+### Packaging
+
+- Provide a CLI-only Windows ZIP and WinGet manifests for GazillaByte.LTOSquiz.CLI with the command lto-squiz-cli. The full Windows desktop package remains available separately.
+- Rename Fedora and Rocky/RHEL RPMs to lto-squiz-cli, with upgrade metadata for the former package. Keep the Linux command and man page named lto-squiz.
+
 ## 1.0.5 - 2026-12-17
 
 ### Cartridge memory and CLI

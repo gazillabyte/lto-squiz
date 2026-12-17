@@ -700,7 +700,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR arguments, int) {
     squiz::Log log;
     app_log = &log;
     log_path = log.path().wstring();
-    log.write(paths.empty()?L"LTO Squiz 1.0.5 launch; starting discovery.":L"LTO Squiz 1.0.5 launch; opening saved reports without scanning or delivery.");
+    log.write(paths.empty()?L"LTO Squiz 1.0.6 launch; starting discovery.":L"LTO Squiz 1.0.6 launch; opening saved reports without scanning or delivery.");
     try{
         UINT32 length{};
         if(GetCurrentPackageFullName(&length,nullptr)==APPMODEL_ERROR_NO_PACKAGE)

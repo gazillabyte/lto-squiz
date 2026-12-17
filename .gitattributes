@@ -1,1 +1,3 @@
 .githooks/* text eol=lf
+packaging/fedora/*.spec text eol=lf
+packaging/rpm.Containerfile text eol=lf

@@ -54,7 +54,7 @@ struct CmRead {
 // Reader transports supply bytes; this library interprets them and creates JSON.
 class CmDecoder final {
 public:
-    /// Validate header check byte, transponder type and capacity; return usable bytes.
+    /// Validate header check byte, transponder type and capacity; return initial bytes. Recheck with the initial image for 32 KiB chips.
     static size_t raw_image_size(const std::vector<uint8_t>& header);
     /// Require exactly eight uppercase hexadecimal characters in tape.cm.chipid.
     static std::string require_chip_id(const nlohmann::ordered_json& report);
@@ -135,7 +135,9 @@ private:
      * missing/invalid fields are omitted and 64-bit values remain lossless.
      */
     nlohmann::ordered_json decode_mam_details(const MamAttributes& attributes) const;
-    MamAttributes decode_mam_pages(const std::vector<uint8_t>& memory) const;
+    MamAttributes decode_mam_pages(const std::vector<uint8_t>& memory,bool& rejected) const;
+    /** Decode once, distinguishing absent application data from a rejected page. */
+    nlohmann::ordered_json decode_image(const std::vector<uint8_t>& memory,const MamAttributes& attributes,bool& rejected) const;
     nlohmann::ordered_json decode_pages(const std::vector<uint8_t>& memory) const;
 };
 }

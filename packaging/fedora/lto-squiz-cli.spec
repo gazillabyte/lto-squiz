@@ -1,17 +1,20 @@
 # Copyright (c) 2026 GazillaByte. SPDX-License-Identifier: MIT
-Name:           lto-squiz
-Version:        1.0.5
+Name:           lto-squiz-cli
+Version:        1.0.6
 Release:        1%{?dist}
+Provides:       lto-squiz = %{version}-%{release}
+Obsoletes:      lto-squiz < 1.0.6-1
 Summary:        Read cartridge memory through LTO tape drives and libraries
 
 # Application/layout adaptation and JSON/spdlog: MIT; Boost: BSL-1.0;
 # header-only CLI11: BSD-3-Clause. Runtime libraries are system dependencies.
 License:        MIT AND BSL-1.0 AND BSD-3-Clause
 URL:            https://github.com/gazillabyte/lto-squiz
-Source0:        https://github.com/gazillabyte/lto-squiz/archive/refs/tags/v%{version}.tar.gz#/%{name}-%{version}.tar.gz
+Source0:        https://github.com/gazillabyte/lto-squiz/archive/refs/tags/v%{version}.tar.gz#/lto-squiz-%{version}.tar.gz
 
 BuildRequires:  gcc-c++
 BuildRequires:  cmake
+BuildRequires:  cmake-rpm-macros
 BuildRequires:  ninja-build
 BuildRequires:  cmake(CLI11)
 BuildRequires:  cmake(yaml-cpp)
@@ -35,7 +38,7 @@ each cartridge before report delivery. Reader hardware and backup data are
 not configured or modified during package installation.
 
 %prep
-%autosetup
+%autosetup -n lto-squiz-%{version}
 # Linux uses libc fnmatch; do not compile or install the Windows-only matcher.
 rm -rf third_party/glob
 # Keep installed documentation in the Unix text format.
@@ -61,6 +64,12 @@ sed -i 's/\r$//' README.md cli.md cm-application-data.md
 %{_mandir}/man1/lto-squiz.1*
 
 %changelog
+* Thu Dec 17 2026 GazillaByte <gerard.nicol@gazillabyte.com> - 1.0.6-1
+- Restore compact MAM002 decoding and share CM sizing through LTO-10
+
+* Thu Dec 17 2026 GazillaByte <gerard.nicol@gazillabyte.com> - 1.0.5-2
+- Rename the RPM to lto-squiz-cli and support upgrades from lto-squiz.
+
 * Thu Dec 17 2026 GazillaByte <gerard.nicol@gazillabyte.com> - 1.0.5-1
 - Read live IBM cartridge memory and list LTO generation in unassigned inventory.
 

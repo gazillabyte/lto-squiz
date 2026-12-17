@@ -1,6 +1,6 @@
 # LTO Squiz user guide
 
-Have a squiz inside your tapes. LTO Squiz 1.0.5 reads LTO cartridge memory and turns it into searchable, shareable `.squiz` reports containing UTF-8 JSON.
+Have a squiz inside your tapes. LTO Squiz 1.0.6 reads LTO cartridge memory and turns it into searchable, shareable `.squiz` reports containing UTF-8 JSON.
 
 ## Choose your client
 
@@ -30,6 +30,6 @@ Looking for the Windows package? Follow the [MSIX download and checksum instruct
 - [Request a bug fix or enhancement](Bug-Reports-and-Enhancements)
 - [Privacy and security](Privacy-and-Security)
 
-See [what changed in 1.0.5](https://github.com/gazillabyte/lto-squiz/blob/main/CHANGELOG.md), [downloads](https://github.com/gazillabyte/lto-squiz/releases/tag/v1.0.5) and [source](https://github.com/gazillabyte/lto-squiz). Project website: [ltosquiz.app](https://ltosquiz.app).
+See [what changed in 1.0.6](https://github.com/gazillabyte/lto-squiz/blob/main/CHANGELOG.md), [downloads](https://github.com/gazillabyte/lto-squiz/releases/tag/v1.0.6) and [source](https://github.com/gazillabyte/lto-squiz). Project website: [ltosquiz.app](https://ltosquiz.app).
 
 Copyright (c) 2026 GazillaByte. MIT license.
