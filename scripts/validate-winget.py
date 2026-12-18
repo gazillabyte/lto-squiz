@@ -37,6 +37,8 @@ if documents.keys() != schema_names.keys():
 identities = {(d["PackageIdentifier"], d["PackageVersion"]) for d in documents.values()}
 if len(identities) != 1:
     raise SystemExit("Manifest identities/versions disagree")
+if documents["defaultLocale"].get("PackageUrl") != "https://github.com/gazillabyte/lto-squiz":
+    raise SystemExit("Expected the public GitHub repository as the WinGet package URL")
 installer = documents["installer"]
 if installer["PackageIdentifier"] != "GazillaByte.LTOSquiz.CLI" or installer.get("Commands") != ["lto-squiz-cli"]:
     raise SystemExit("Expected only the LTO Squiz CLI package and command")
