@@ -27,6 +27,13 @@ scsi::CartridgeReader raw_reader(const scsi::Inquiry& drive){
         }
         const auto size=CmDecoder::raw_image_size(header);
         auto memory=scsi::read_cm_buffer(device,id,size);
+        const auto full_size=CmDecoder::raw_image_size(memory);
+        if(full_size>size){
+            auto full=scsi::read_cm_buffer(device,id,full_size);
+            if(!std::equal(memory.begin(),memory.end(),full.begin()))
+                throw std::runtime_error("CM changed while extending the LTO-10 read");
+            memory=std::move(full);
+        }
         if(!std::equal(header.begin(),header.end(),memory.begin()))
             throw std::runtime_error("CM header changed during READ BUFFER; cartridge identity uncertain");
         return memory;

@@ -6,6 +6,7 @@
  *
  * Implementation keeps platform/transport side effects within this layer and propagates operation failures to its caller.
  */
+#include <squiz/cm_geometry.hpp>
 #include "cm_protocol.h"
 #include <array>
 #include <algorithm>
@@ -230,20 +231,14 @@ RawCmResult read_raw_cm(const Acr122Exchange& exchange, const std::array<uint8_t
                 throw ProtocolError(L"CM select did not return the expected ACK.");
             auto memory = read_block(pn, 0);
             if (!std::equal(expected.begin(), expected.end(), memory.begin())) throw ProtocolError(L"CM block zero has a different chip ID.");
-            // The transport reads exactly the capacity declared by the chip.
-            // Content/page/MAM interpretation is performed only by the EXE.
-            const auto nominal = static_cast<size_t>(memory[5]) * 1024;
-            if (nominal != 4096 && nominal != 8192 && nominal != 16384 && nominal != 32768)
-                throw ProtocolError(L"CM declares an unsupported memory capacity.");
-            // Transport geometry: later CM devices expose 255 usable blocks
-            // per nominal 8 KiB (IBM LTO-CM capacities: 8160/16320/32640).
-            const auto size = nominal == 4096 ? nominal : nominal/8192*8160;
+            auto size=geometry::initial_size(memory[5]);
             memory.reserve(size);
             for (uint16_t block = 1; memory.size() < size; ++block) {
                 Bytes data;
                 try { data = read_block(pn, block); }
                 catch (const ProtocolError& error) { throw ProtocolError(L"CM block " + std::to_wstring(block) + L" of " + std::to_wstring(size/32) + L": " + error.detail); }
                 memory.insert(memory.end(), data.begin(), data.end());
+                if(memory.size()==size) size=geometry::read_size(memory);
             }
             result = {1, L"Raw CM read complete; " + std::to_wstring(memory.size()) + L" bytes.", std::move(memory)};
         }

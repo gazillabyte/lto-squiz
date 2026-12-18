@@ -9,6 +9,7 @@
 // Synthetic PN532/CM only; this test never opens a physical reader.
 #include "../src/cm_protocol.cpp"
 #include <iostream>
+#include "cm_page_fixtures.h"
 #include <map>
 namespace {
 using squiz::Bytes;
@@ -56,6 +57,11 @@ struct FakeReader {
 }
 int main(){try{
     FakeReader base;auto after=base.memory;after[256]=0x42;const std::array<uint8_t,4> chip{1,2,3,4};
+    for(unsigned generation:{9u,10u}){
+        FakeReader reader;reader.memory=cm_fixture::generation_image(generation);
+        const auto read=squiz::read_raw_cm([&](const auto& bytes){return reader.exchange(bytes);},chip);
+        check(read.status==1 && read.memory==reader.memory && !reader.write_messages,"Incorrect extended RF read");
+    }
     for(int failure=0;failure<=3;++failure){
         FakeReader reader;reader.fail_stage=failure;const auto original=reader.registers;
         const auto result=squiz::write_raw_cm([&](const auto& bytes){return reader.exchange(bytes);},chip,base.memory,after,{8});

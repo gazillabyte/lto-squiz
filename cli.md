@@ -166,9 +166,11 @@ cpack --config build/rpm/CPackConfig.cmake -G RPM -B dist
 
 An isolated builder is supplied in `packaging/rpm.Containerfile`; build with `podman build -f packaging/rpm.Containerfile -t lto-squiz-rpm .`. Under WSL installations lacking bridge/nftables support, add `--network=host`. No tape devices are exposed to this builder. Package generation never scans or writes physical media.
 
+The Fedora and RHEL/Rocky RPMs are named `lto-squiz-cli`. Run `lto-squiz` after installation. Upgrading replaces the earlier `lto-squiz` RPM.
+
 ## Windows WinGet package
 
-`scripts/package.ps1` creates the portable ZIP, unsigned MSIX and a WinGet manifest bundle. WinGet uses the complete portable ZIP with aliases `lto-squiz` (CLI) and `lto-squiz-gui` (desktop). `scripts/package-winget.ps1` can regenerate manifests for an existing version-matched ZIP; `scripts/validate-winget.py` checks official schemas, matching identities, the SHA-256 and executable paths.
+`scripts/package.ps1` creates a separate CLI ZIP containing `lto-squiz-cli.exe` and licenses. The `GazillaByte.LTOSquiz.CLI` manifests reference only this ZIP. The desktop app and RFID DLLs remain in the full portable ZIP and MSIX. `scripts/package-winget.ps1` regenerates manifests from the CLI ZIP. `scripts/validate-winget.py` checks the schemas, package identity, SHA-256, command name and allowed files.
 
 The generated manifests reference the matching GitHub release ZIP URL. Upload the exact ZIP for the release before installing from these manifests; build artifacts alone are not public release URLs. Catalog submission to microsoft/winget-pkgs is a separate publishing step, and is not performed by the build. Generated YAML remains under ignored `dist/`, not in source control.
 
@@ -184,7 +186,7 @@ Library insertion waits for the drive's normal autoload instead of sending an un
 
 ## Fedora package preparation
 
-`packaging/fedora/lto-squiz.spec` builds the CLI with Fedora's CMake macros, system libraries, libc fnmatch, license notices and the man page. Its check phase runs synthetic device, PTY and localhost HTTPS tests. Native Fedora binary RPMs and source RPMs are separate from the Rocky/RHEL build; never install Fedora binaries as an EL9 substitute.
+`packaging/fedora/lto-squiz-cli.spec` builds the CLI with Fedora's CMake macros, system libraries, libc fnmatch, license notices and the man page. Its check phase runs synthetic device, PTY and localhost HTTPS tests. Native Fedora binary RPMs and source RPMs are separate from the Rocky/RHEL build; never install Fedora binaries as an EL9 substitute.
 
 `scripts/create-source-archive.py` creates a local source preview containing policy-approved tracked/unignored files, including current edits. Generated configurations, scan data and private correspondence are excluded. Before formal Fedora review, publish a versioned upstream source release matching the spec's Source0; the current preview must not be represented as byte-identical to an older published tag. A spec/SRPM build is preparation, not acceptance into Fedora's repositories.
 

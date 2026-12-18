@@ -73,7 +73,7 @@ jobs:
       - name: Validate generated WinGet package
         run: |
           python -m pip install PyYAML jsonschema
-          python scripts/validate-winget.py "dist/winget/manifests/g/GazillaByte/LTOSquiz/${{ steps.version.outputs.version }}" "dist/lto-squiz-${{ steps.version.outputs.version }}-x64.zip"
+          python scripts/validate-winget.py "dist/winget-cli/manifests/g/GazillaByte/LTOSquiz/CLI/${{ steps.version.outputs.version }}" "dist/lto-squiz-cli-${{ steps.version.outputs.version }}-x64.zip"
 
       - name: Generate SHA-256 checksums
         run: |
@@ -156,6 +156,7 @@ jobs:
       - name: Build and verify RPM
         run: |
           cpack --config build/rpm/CPackConfig.cmake -G RPM -B dist
+          test "$(rpm -qp --qf '%{NAME}' dist/*.rpm)" = lto-squiz-cli
           rpm -U --test dist/*.rpm
           rpm -qpl dist/*.rpm | grep -E '^/usr/share/man/man1/lto-squiz.1(\.gz)?$'
           cd dist
@@ -163,7 +164,7 @@ jobs:
       - name: Upload RHEL 9 compatible RPM
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: lto-squiz-rhel9-x86_64
+          name: lto-squiz-cli-rhel9-x86_64
           path: |
             dist/*.rpm
             dist/SHA256SUMS-rpm.txt
@@ -191,25 +192,28 @@ jobs:
           python3 scripts/check-source-data.py
           python3 scripts/create-source-archive.py --output build/fedora-rpm/SOURCES
           mkdir -p build/fedora-rpm/SPECS
-          cp packaging/fedora/lto-squiz.spec build/fedora-rpm/SPECS/
+          cp packaging/fedora/lto-squiz-cli.spec build/fedora-rpm/SPECS/
       - name: Build Fedora binary and source RPMs with tests
         run: >-
           rpmbuild -ba --define "_topdir $PWD/build/fedora-rpm"
-          --define "_smp_build_ncpus 2" build/fedora-rpm/SPECS/lto-squiz.spec
+          --define "_smp_build_ncpus 2" build/fedora-rpm/SPECS/lto-squiz-cli.spec
       - name: Collect Fedora review artifacts
         shell: bash
         run: |
           mkdir -p dist/fedora
-          cp build/fedora-rpm/RPMS/*/lto-squiz-[0-9]*.rpm dist/fedora/
-          cp build/fedora-rpm/SRPMS/*.rpm dist/fedora/
-          cp packaging/fedora/lto-squiz.spec dist/fedora/
-          rpmlint dist/fedora/*.rpm dist/fedora/lto-squiz.spec | tee dist/fedora/rpmlint.txt
+          cp build/fedora-rpm/RPMS/*/lto-squiz-cli-[0-9]*.rpm dist/fedora/
+          cp build/fedora-rpm/SRPMS/lto-squiz-cli-*.src.rpm dist/fedora/
+          for rpmfile in dist/fedora/*.rpm; do
+            test "$(rpm -qp --qf '%{NAME}' "$rpmfile")" = lto-squiz-cli
+          done
+          cp packaging/fedora/lto-squiz-cli.spec dist/fedora/
+          rpmlint dist/fedora/*.rpm dist/fedora/lto-squiz-cli.spec | tee dist/fedora/rpmlint.txt
           cd dist/fedora
           sha256sum *.rpm > SHA256SUMS.txt
       - name: Upload Fedora packages and review material
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: lto-squiz-fedora44-x86_64
+          name: lto-squiz-cli-fedora44-x86_64
           path: dist/fedora/
           if-no-files-found: error
 
@@ -244,14 +248,14 @@ jobs:
                       raise RuntimeError('Duplicate release asset: ' + source.name)
                   shutil.copyfile(source, target)
           assets = sorted(destination.iterdir())
-          for suffix in ('-x64.zip', '-x64.msix', '-winget.zip', '.el9.x86_64.rpm', '.fc44.x86_64.rpm', '.src.rpm', '-linux-x64.tar.gz'):
+          for suffix in ('-x64.zip', '-x64.msix', '-cli-winget.zip', f'lto-squiz-cli-{version}-x64.zip', '.el9.x86_64.rpm', '.fc44.x86_64.rpm', '.src.rpm', '-linux-x64.tar.gz'):
               if not any(p.name.endswith(suffix) for p in assets):
                   raise RuntimeError('Missing release package: ' + suffix)
           (destination / 'SHA256SUMS.txt').write_text(''.join(
               hashlib.sha256(p.read_bytes()).hexdigest() + '  ' + p.name + '\n' for p in assets))
           changes = pathlib.Path('CHANGELOG.md').read_text().split('## ' + version, 1)[1]
           changes = changes.split('\n## ', 1)[0].split('\n', 1)[1].strip()
-          pathlib.Path('release-notes.txt').write_text(changes + '\n\nThe MSIX is unsigned and requires a trusted signature before installation. The WinGet bundle contains manifests for the release ZIP; publishing it does not submit to the WinGet catalog.\n')
+          pathlib.Path('release-notes.txt').write_text(changes + '\n\nThe MSIX is unsigned and requires a trusted signature before installation. The WinGet bundle contains manifests for the CLI-only ZIP; publishing it does not submit to the WinGet catalog.\n')
           PY
       - name: Publish versioned GitHub release
         env:

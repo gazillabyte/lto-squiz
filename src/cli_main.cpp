@@ -69,12 +69,14 @@ int scan_devices(const cli::Config& c,bool verbose){
         const auto scanner=drive.info.vendor+" "+drive.info.product;
         auto report=cli::make_report(bytes,scanner,leader);
         spdlog::info("Verified CM-ID: {}",CmDecoder::require_chip_id(report));
-        if(verbose)spdlog::info("{}: {}",drive.config.device,cli::cm_read_summary(report));
+        if(report.at("metadata").at("readstatus")=="partial")
+            spdlog::warn("CM application page failed validation or uses an unsupported layout. Skipping CM update and retaining readable fields");
+        else if(verbose)spdlog::info("{}: {}",drive.config.device,cli::cm_read_summary(report));
         if(c.changer.empty()){
             const auto barcode=report.value("barcode",cli::Json::object()).value("value",std::string{});
             if(!scsi::barcode_matches(barcode,c.barcode_filter)){spdlog::info("Skipping nonmatching stand-alone cartridge");return cli::Json{};}
         }
-        if(!c.read_only){
+        if(!c.read_only && report.at("metadata").at("readstatus")=="complete"){
             if(cancelled())throw std::runtime_error("Scan cancelled before CM update");
             ApplicationUpdate update;update.requested=true;
             update.last_scan=application_uuid(report.at("metadata").at("eventid").get<std::string>());

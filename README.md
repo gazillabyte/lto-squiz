@@ -4,11 +4,11 @@
 
 LTO Squiz is an open-source toolkit for reading LTO cartridge memory. Use the Windows desktop client with an RFID reader, or the Windows/Linux CLI with stand-alone tape drives and libraries. Explore cartridge identity, usage and LTFS metadata, save `.squiz` reports and share the results with your own applications.
 
-Version **1.0.5** · Copyright (c) 2026 **GazillaByte** · [MIT license](LICENSE)
+Version **1.0.6** · Copyright (c) 2026 **GazillaByte** · [MIT license](LICENSE)
 
 [User guide / Wiki](https://github.com/gazillabyte/lto-squiz/wiki) · [Security policy](SECURITY.md)
 
-Version 1.0.5 uses the same cartridge memory decoder for RFID scans and supported IBM tape drives. Browse saved reports in the desktop app, group tabs by LTO generation and see the generation of unassigned tapes on desktop and CLI. See the [complete release notes](CHANGELOG.md).
+Version 1.0.6 restores LTFS and Squiz details on LTO-5 cartridges with compact MAM002 pages. The Windows and Linux clients share CM sizing and decoding. See the [release notes](CHANGELOG.md) and [generation coverage](decoder.md).
 
 ## Tape-drive and library CLI
 
@@ -142,4 +142,4 @@ Copyright (c) 2026 GazillaByte. LTO Squiz is open source under the [MIT license]
 
 Optional [Squiz CM application data](cm-application-data.md) shares a 128-byte format between the desktop and CLI. Desktop users can enable it in the tray menu; the choice is saved in the current-user registry. New desktop registrations prompt for a barcode. Registration UUIDs remain unassigned until their mapping/sharing mechanism is defined.
 
-Linux builds include a `lto-squiz(1)` man page, and release builds produce a RHEL 9 / Rocky Linux 9 RPM. Windows packaging also generates a WinGet manifest bundle for the complete portable distribution. Use `-v` / `--verbose` with the CLI to see LTFS and valid Squiz-data detection for each CM read.
+Linux builds include a `lto-squiz(1)` man page, and release builds produce the `lto-squiz-cli` RPM for RHEL 9 / Rocky Linux 9. Fedora uses the same RPM name. The Linux command remains `lto-squiz`. The Windows WinGet package `GazillaByte.LTOSquiz.CLI` contains only `lto-squiz-cli.exe` and licenses. Use `-v` / `--verbose` with the CLI to see LTFS and valid Squiz-data detection for each CM read.

@@ -6,6 +6,7 @@
  *
  * Implementation keeps platform/transport side effects within this layer and propagates operation failures to its caller.
  */
+#include <squiz/cm_geometry.hpp>
 #include "veritape_protocol.h"
 #include <boost/crc.hpp>
 #include <algorithm>
@@ -49,13 +50,12 @@ Bytes block(const VeritapeExchange& exchange,uint16_t index) {
     if (response[1]!=static_cast<uint8_t>(index) || (header==3 && response[2]!=static_cast<uint8_t>(index>>8))) throw std::runtime_error("VeriTape returned the wrong CM block");
     return Bytes(response.begin()+header,response.end());
 }
-std::pair<uint16_t,size_t> geometry(const Bytes& header,const std::array<uint8_t,4>& expected) {
+std::pair<uint16_t,size_t> veritape_geometry(const Bytes& header,const std::array<uint8_t,4>& expected) {
     if (header.size()!=32 || !std::equal(expected.begin(),expected.end(),header.begin())) throw std::runtime_error("VeriTape CM header identity changed");
     if ((header[0]^header[1]^header[2]^header[3])!=header[4]) throw std::runtime_error("Invalid CM chip ID check byte");
     const uint16_t type=static_cast<uint16_t>((header[6]<<8)|header[7]);
-    const size_t nominal=size_t(header[5])*1024;
-    if (type<1 || type>3 || (nominal!=4096 && nominal!=8192 && nominal!=16384 && nominal!=32768)) throw std::runtime_error("Unsupported VeriTape CM type/capacity");
-    return {type,nominal==4096?nominal:nominal/8192*8160};
+    if (type<1 || type>3) throw std::runtime_error("Unsupported VeriTape CM type");
+    return {type,geometry::initial_size(header[5])};
 }
 std::wstring message(const std::exception& error) { const std::string text=error.what();return std::wstring(text.begin(),text.end()); }
 }
@@ -77,16 +77,18 @@ size_t veritape_response_size(const Bytes& prefix) {
 CmProbeResult probe_veritape(const VeritapeExchange& exchange) {
     try {
         const auto chip=identity(exchange); if (absent(chip)) return {0,L"No CM chip detected on VeriTape."};
-        Session session(exchange); const auto header=block(exchange,0);const auto [type,size]=geometry(header,chip);(void)size;session.close();
+        Session session(exchange); const auto header=block(exchange,0);const auto [type,size]=veritape_geometry(header,chip);(void)size;session.close();
         return {1,L"CM chip detected on VeriTape.",type,chip};
     } catch (const std::exception& error) { return {-1,message(error)}; }
 }
 RawCmResult read_veritape(const VeritapeExchange& exchange,const std::array<uint8_t,4>& expected,bool extended_supported) {
     try {
         const auto chip=identity(exchange);if (absent(chip) || chip!=expected) return {0,L"CM chip absent or changed on VeriTape.",{}};
-        Session session(exchange);auto memory=block(exchange,0);const auto first=memory;const auto [type,size]=geometry(memory,expected);(void)type;
+        Session session(exchange);auto memory=block(exchange,0);const auto first=memory;auto [type,size]=veritape_geometry(memory,expected);(void)type;
         if (size>8160 && !extended_supported) throw std::runtime_error("This VeriTape firmware cannot read the complete CM. LTO-6 requires CMR 7.7.0 or later; contact VeriTape about a hardware upgrade. No JSON was produced.");
-        for (uint16_t index=1;memory.size()<size;++index) { const auto part=block(exchange,index);memory.insert(memory.end(),part.begin(),part.end()); }
+        for (uint16_t index=1;memory.size()<size;++index) { const auto part=block(exchange,index);memory.insert(memory.end(),part.begin(),part.end());
+            if(memory.size()==size) size=geometry::read_size(memory);
+        }
         if (block(exchange,0)!=first) return {0,L"CM chip changed during the VeriTape read.",{}};
         session.close();return {1,L"Raw VeriTape CM read complete; "+std::to_wstring(memory.size())+L" bytes.",std::move(memory)};
     } catch (const std::exception& error) { return {-1,message(error),{}}; }
