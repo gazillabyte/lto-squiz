@@ -1,6 +1,6 @@
 # Copyright (c) 2026 GazillaByte. SPDX-License-Identifier: MIT
 cmake_minimum_required(VERSION 3.24)
-project(libsquiz VERSION 1.0.6 LANGUAGES CXX)
+project(libsquiz VERSION 1.0.7 LANGUAGES CXX)
 if(PROJECT_IS_TOP_LEVEL AND MSVC)
   set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 endif()
@@ -17,6 +17,10 @@ target_include_directories(libsquiz PUBLIC
   $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
 target_link_libraries(libsquiz PUBLIC nlohmann_json::nlohmann_json)
 target_link_libraries(libsquiz PRIVATE $<BUILD_INTERFACE:Boost::headers>)
+option(LIBSQUIZ_USE_RUST "Build and use the Rust report validator" OFF)
+if(LIBSQUIZ_USE_RUST)
+  include(cmake/RustValidator.cmake)
+endif()
 if(MSVC)
   target_compile_options(libsquiz PRIVATE /W4 /permissive- /utf-8 /EHsc)
 endif()
@@ -24,7 +28,8 @@ endif()
 include(CMakePackageConfigHelpers)
 configure_package_config_file(cmake/libsquizConfig.cmake.in
   "${CMAKE_CURRENT_BINARY_DIR}/libsquizConfig.cmake"
-  INSTALL_DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/libsquiz")
+  INSTALL_DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/libsquiz"
+  PATH_VARS CMAKE_INSTALL_BINDIR CMAKE_INSTALL_LIBDIR)
 write_basic_package_version_file("${CMAKE_CURRENT_BINARY_DIR}/libsquizConfigVersion.cmake"
   VERSION ${PROJECT_VERSION} COMPATIBILITY SameMajorVersion)
 # Explicit SDK component: normal application packages contain runtime files only.
@@ -43,6 +48,11 @@ if(PROJECT_IS_TOP_LEVEL)
   include(CTest)
 endif()
 if(BUILD_TESTING)
+  if(LIBSQUIZ_USE_RUST)
+    add_test(NAME libsquiz-rust COMMAND "${CARGO_EXECUTABLE}" test --locked
+      --manifest-path "${CMAKE_CURRENT_SOURCE_DIR}/Cargo.toml"
+      --target-dir "${rust_target_dir}" ${rust_target_args})
+  endif()
   add_executable(libsquiz-mam-fields-tests tests/mam_fields_tests.cpp)
   target_link_libraries(libsquiz-mam-fields-tests PRIVATE squiz::squiz)
   add_test(NAME libsquiz-mam-fields COMMAND libsquiz-mam-fields-tests)

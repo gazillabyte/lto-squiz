@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.7 - 2026-12-25
+
+- Add a native Rust Cargo crate for raw CM transfer sizing and structural validation of JSON reports. The crate has no C++ build dependency.
+- Add an opt-in CMake build that invokes Cargo and links the Windows desktop and Windows/Linux CLI through a versioned C ABI. It includes the shared library when installing or packaging the mixed build.
+- Keep raw cartridge field decoding, JSON generation and write planning in the existing C++ implementation during the migration. The file format and endpoint still use the same JSON contract.
+
 ## 1.0.6 - 2026-12-17
 
 ### Cartridge memory

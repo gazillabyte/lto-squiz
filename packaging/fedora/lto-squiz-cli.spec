@@ -1,9 +1,9 @@
 # Copyright (c) 2026 GazillaByte. SPDX-License-Identifier: MIT
 Name:           lto-squiz-cli
-Version:        1.0.6
+Version:        1.0.7
 Release:        1%{?dist}
 Provides:       lto-squiz = %{version}-%{release}
-Obsoletes:      lto-squiz < 1.0.6-1
+Obsoletes:      lto-squiz < 1.0.7-1
 Summary:        Read cartridge memory through LTO tape drives and libraries
 
 # Application/layout adaptation and JSON/spdlog: MIT; Boost: BSL-1.0;
@@ -64,6 +64,9 @@ sed -i 's/\r$//' README.md cli.md cm-application-data.md
 %{_mandir}/man1/lto-squiz.1*
 
 %changelog
+* Fri Dec 25 2026 GazillaByte <gerard.nicol@gazillabyte.com> - 1.0.7-1
+- Add the optional mixed C++ and Rust build
+
 * Thu Dec 17 2026 GazillaByte <gerard.nicol@gazillabyte.com> - 1.0.6-1
 - Restore compact MAM002 decoding and share CM sizing through LTO-10
 

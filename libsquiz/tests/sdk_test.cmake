@@ -26,4 +26,7 @@ checked("${CMAKE_COMMAND}" -S "${SOURCE_DIR}/tests/consumer" -B "${consumer}" ${
   "-DCMAKE_PREFIX_PATH=${prefix}" "-Dnlohmann_json_DIR=${NLOHMANN_DIR}"
   "-DCMAKE_CXX_COMPILER=${CXX}" "-DCMAKE_BUILD_TYPE=${CONFIG}")
 checked("${CMAKE_COMMAND}" --build "${consumer}" ${config_args})
+if(WIN32)
+  set(ENV{PATH} "${prefix}/bin;$ENV{PATH}")
+endif()
 checked("${CMAKE_CTEST_COMMAND}" --test-dir "${consumer}" ${ctest_config_args} --output-on-failure)
