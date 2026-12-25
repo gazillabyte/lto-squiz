@@ -4,11 +4,11 @@
 
 LTO Squiz is an open-source toolkit for reading LTO cartridge memory. Use the Windows desktop client with an RFID reader, or the Windows/Linux CLI with stand-alone tape drives and libraries. Explore cartridge identity, usage and LTFS metadata, save `.squiz` reports and share the results with your own applications.
 
-Version **1.0.6** · Copyright (c) 2026 **GazillaByte** · [MIT license](LICENSE)
+Version **1.0.7** · Copyright (c) 2026 **GazillaByte** · [MIT license](LICENSE)
 
 [User guide / Wiki](https://github.com/gazillabyte/lto-squiz/wiki) · [Security policy](SECURITY.md)
 
-Version 1.0.6 restores LTFS and Squiz details on LTO-5 cartridges with compact MAM002 pages. The Windows and Linux clients share CM sizing and decoding. See the [release notes](CHANGELOG.md) and [generation coverage](decoder.md).
+Version 1.0.7 adds a Rust crate for raw CM transfer sizing and JSON report validation. CMake can build it alongside the Windows desktop and Windows/Linux CLI. See the [release notes](CHANGELOG.md) and [libsquiz build instructions](libsquiz/README.md).
 
 ## Tape-drive and library CLI
 

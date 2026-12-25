@@ -54,9 +54,9 @@ if not installer["Installers"][0]["InstallerUrl"].endswith("/" + args.archive.na
 with zipfile.ZipFile(args.archive) as archive:
     entries = {name.replace("\\", "/") for name in archive.namelist()}
     if len(entries) != len(archive.namelist()) or "LICENSE" not in entries or any(
-        not re.fullmatch(r"lto-squiz-cli\.exe|LICENSE|licenses/[\w.-]+\.txt", name) for name in entries
+        not re.fullmatch(r"lto-squiz-cli\.exe|squiz_rust\.dll|LICENSE|licenses/[\w.-]+\.txt", name) for name in entries
     ):
-        raise SystemExit("CLI archive must contain only the CLI executable and license files")
+        raise SystemExit("CLI archive must contain only the CLI executable, its optional Rust runtime and license files")
 for nested in installer["NestedInstallerFiles"]:
     if nested["RelativeFilePath"] not in entries:
         raise SystemExit("Missing nested executable: " + nested["RelativeFilePath"])

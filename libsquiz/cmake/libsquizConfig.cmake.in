@@ -1,5 +1,17 @@
 @PACKAGE_INIT@
 include(CMakeFindDependencyMacro)
 find_dependency(nlohmann_json 3.11 CONFIG)
+if(@LIBSQUIZ_USE_RUST@ AND NOT TARGET libsquiz::rust_runtime)
+  add_library(libsquiz::rust_runtime SHARED IMPORTED)
+  if(WIN32)
+    set_target_properties(libsquiz::rust_runtime PROPERTIES
+      IMPORTED_LOCATION "@PACKAGE_CMAKE_INSTALL_BINDIR@/squiz_rust.dll"
+      IMPORTED_IMPLIB "@PACKAGE_CMAKE_INSTALL_BINDIR@/squiz_rust.dll.lib")
+  else()
+    set_target_properties(libsquiz::rust_runtime PROPERTIES
+      IMPORTED_NO_SONAME TRUE
+      IMPORTED_LOCATION "@PACKAGE_CMAKE_INSTALL_LIBDIR@/libsquiz_rust.so")
+  endif()
+endif()
 include("${CMAKE_CURRENT_LIST_DIR}/libsquizTargets.cmake")
 check_required_components(libsquiz)

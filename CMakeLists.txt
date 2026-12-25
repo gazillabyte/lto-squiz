@@ -1,6 +1,6 @@
 # Copyright (c) 2026 GazillaByte. SPDX-License-Identifier: MIT
 cmake_minimum_required(VERSION 3.24)
-project(lto_squiz VERSION 1.0.6 LANGUAGES CXX)
+project(lto_squiz VERSION 1.0.7 LANGUAGES CXX)
 include(GNUInstallDirs)
 option(LTO_SQUIZ_USE_SYSTEM_FNMATCH "Use the POSIX fnmatch implementation on Unix" ${UNIX})
 option(LTO_SQUIZ_BUILD_CLI "Build the portable SCSI tape-drive CLI" ON)
@@ -125,6 +125,10 @@ if(LTO_SQUIZ_BUILD_CLI)
     install(TARGETS lto-squiz-cli RUNTIME DESTINATION .)
   else()
     set_target_properties(lto-squiz-cli PROPERTIES OUTPUT_NAME lto-squiz)
+    if(LIBSQUIZ_USE_RUST)
+      file(RELATIVE_PATH rust_runtime_relative "${CMAKE_INSTALL_FULL_BINDIR}" "${CMAKE_INSTALL_FULL_LIBDIR}")
+      set_property(TARGET lto-squiz-cli PROPERTY INSTALL_RPATH "$ORIGIN/${rust_runtime_relative}")
+    endif()
     install(TARGETS lto-squiz-cli RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
     install(FILES LICENSE DESTINATION "${CLI_LICENSE_DIR}")
     install(FILES libsquiz/licenses/lto-cm-analyzer.txt libsquiz/licenses/lto-cm-analyzer-errolt.txt

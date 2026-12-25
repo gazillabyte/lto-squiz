@@ -4,7 +4,7 @@ set(CPACK_GENERATOR RPM)
 set(CPACK_PACKAGE_NAME lto-squiz-cli)
 # Support in-place upgrades from the former RPM name.
 set(CPACK_RPM_PACKAGE_PROVIDES "lto-squiz = %{version}-%{release}")
-set(CPACK_RPM_PACKAGE_OBSOLETES "lto-squiz < 1.0.6-1")
+set(CPACK_RPM_PACKAGE_OBSOLETES "lto-squiz < 1.0.7-1")
 set(CPACK_PACKAGE_VENDOR GazillaByte)
 set(CPACK_PACKAGE_CONTACT "https://github.com/gazillabyte/lto-squiz/issues")
 set(CPACK_PACKAGE_HOMEPAGE_URL "https://ltosquiz.app")

@@ -7,6 +7,9 @@
  * Implementation keeps platform/transport side effects within this layer and propagates operation failures to its caller.
  */
 #include <squiz/decoder.hpp>
+#ifdef LIBSQUIZ_USE_RUST_VALIDATOR
+#include <squiz/rust_ffi.h>
+#endif
 #include <squiz/cm_geometry.hpp>
 #include <squiz/report.hpp>
 #include <squiz/application_data.hpp>
@@ -205,6 +208,16 @@ void group_applications(Json& document,const MamAttributes& attributes) {
 }
 }
 size_t CmDecoder::raw_image_size(const Bytes& memory) {
+#ifdef LIBSQUIZ_USE_RUST_VALIDATOR
+    const auto size=squiz_rust_raw_image_size_v1(memory.data(),memory.size());
+    if(size!=0)return size;
+    // Keep existing diagnostics for invalid header and geometry.
+    if(memory.size()>=32 && (memory[0]^memory[1]^memory[2]^memory[3])==memory[4] &&
+        be16(memory,6)>=1 && be16(memory,6)<=3) {
+        (void)geometry::read_size(memory);
+        throw std::runtime_error("Rust CM geometry validation failed");
+    }
+#endif
     if (memory.size() < 32) throw std::runtime_error("Raw CM header is incomplete");
     if ((memory[0]^memory[1]^memory[2]^memory[3]) != memory[4]) throw std::runtime_error("Raw CM serial check byte is invalid");
     if (be16(memory,6)<1 || be16(memory,6)>3) throw std::runtime_error("Unsupported CM transponder type");
@@ -318,6 +331,12 @@ std::string CmDecoder::require_chip_id(const Json& report) {
     throw std::runtime_error("Missing or invalid tape.cm.chipid: expected eight uppercase hexadecimal characters");
 }
 Json CmDecoder::parse_json(const std::string& text) const {
+#ifdef LIBSQUIZ_USE_RUST_VALIDATOR
+    uint8_t error[512]{};
+    if(squiz_rust_validate_report_v1(reinterpret_cast<const uint8_t*>(text.data()),text.size(),error,sizeof(error))!=0)
+        throw std::runtime_error(error[0]?reinterpret_cast<const char*>(error):"Rust report validation failed");
+    return Json::parse(text);
+#else
     auto report=Json::parse(text);
     const auto require=[](bool valid,const char* message){if(!valid)throw std::runtime_error(message);};
     require(report.is_object(),"Squiz report must be an object");
@@ -341,6 +360,7 @@ Json CmDecoder::parse_json(const std::string& text) const {
         for(const auto& mount:report["usage"])require(mount.is_object(),"Squiz usage entries must be objects");
     }
     return report;
+#endif
 }
 std::string CmDecoder::create_json(const CmRead& input,const ReportMetadata& metadata) const {
     bool rejected=false;

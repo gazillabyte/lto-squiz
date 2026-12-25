@@ -23,6 +23,8 @@ Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $portable -Force
 # A portable WinGet installation extracts every file. Ship only the CLI and licenses.
 $cliArchive = Join-Path $outputPath "lto-squiz-cli-$version-x64.zip"
 $cliFiles = @('lto-squiz-cli.exe','LICENSE','licenses') | ForEach-Object { Join-Path $stage $_ }
+$rustRuntime = Join-Path $stage 'squiz_rust.dll'
+if (Test-Path -LiteralPath $rustRuntime) { $cliFiles += $rustRuntime }
 Compress-Archive -LiteralPath $cliFiles -DestinationPath $cliArchive -Force
 & (Join-Path $PSScriptRoot 'package-winget.ps1') -Archive $cliArchive -OutputDirectory (Join-Path $outputPath 'winget-cli')
 Copy-Item -LiteralPath (Join-Path $projectRoot 'packaging\AppxManifest.xml') -Destination $stage

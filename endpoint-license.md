@@ -1,6 +1,6 @@
 # LTO Squiz endpoint specification and license
 
-**Current contract: LTO Squiz 1.0.6; report schema label `1.0`.** Copyright (c) 2026 GazillaByte. This specification is licensed under the repository's [MIT license](LICENSE).
+**Current contract: LTO Squiz 1.0.7; report schema label `1.0`.** Copyright (c) 2026 GazillaByte. This specification is licensed under the repository's [MIT license](LICENSE).
 
 This document describes the current JSON request and JSON acknowledgement. The schema label remains `1.0`, but receivers written for the previous root-level envelope must migrate to the layout below. The [release notes](CHANGELOG.md) describe the changes.
 
@@ -19,7 +19,7 @@ Desktop upload and list URLs, user ID and password are stored together in Window
 | `Accept` | `application/json`. |
 | `Idempotency-Key` | Exactly `metadata.eventid` from this report. |
 | `X-File-Name` | Required. `<CMID>.squiz` matching the body. |
-| `User-Agent` | `LTO-Squiz/<software version>`, for example `LTO-Squiz/1.0.6`. |
+| `User-Agent` | `LTO-Squiz/<software version>`, for example `LTO-Squiz/1.0.7`. |
 
 The body is the UTF-8 JSON document itself, not multipart form data. The connection timeout is 10 seconds; the total request timeout is 30 seconds.
 
@@ -35,7 +35,7 @@ All examples in this document are synthetic. The following example shows the cur
     "scanner": "Example RFID reader",
     "schemaversion": "1.0",
     "creator": "LTO Squiz",
-    "softwareversion": "1.0.6",
+    "softwareversion": "1.0.7",
     "scantimestamp": 1577836800,
     "eventid": "00000000-0000-4000-8000-000000000001",
     "transport": "rfid",
@@ -111,7 +111,7 @@ A report is an object with a `metadata` object and a nonempty `tape` object. Key
 | `metadata.creator` | Creator string, normally `LTO Squiz`. |
 | `metadata.scanner` | Scanner/model description, or tape-drive manufacturer and model. |
 | `metadata.schemaversion` | Report schema label, currently `1.0`. |
-| `metadata.softwareversion` | Producing application version, `1.0.6` for this release. Omitted by library callers that do not supply it. |
+| `metadata.softwareversion` | Producing application version, `1.0.7` for this release. Omitted by library callers that do not supply it. |
 | `metadata.eventid` | UUID generated internally for this report event. Use this for request idempotency. |
 | `metadata.scantimestamp` | JSON integer: report creation time in UTC Unix epoch seconds. No milliseconds, ISO string or local timezone conversion. |
 | `metadata.transport` | `rfid`, `scsi` or `unknown`. This is the acquisition path, not the drive's SAS/FC/iSCSI connection type. |

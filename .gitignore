@@ -82,6 +82,7 @@ cm-reports/
 !/third_party/lto-cm-analyzer-errolt/upstream.json
 
 *.squiz
+/libsquiz/target/
 !/docs/wiki/Desktop-Client.md
 !/docs/wiki/CLI-Client.md
 !/docs/wiki/Squiz-CM-Updates.md

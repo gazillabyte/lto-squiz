@@ -10,6 +10,32 @@ The library performs no direct device I/O, tape movement, HTTP calls, credential
 
 ## Build and install
 
+### Rust library
+
+The Cargo crate provides raw CM transfer sizing and JSON report validation. The shared functions accept raw CM from any reader and operate without CMake or a C++ toolchain. Full cartridge field decoding, report generation, and write planning still live in the C++ library.
+
+```toml
+[dependencies]
+squiz_rust = { package = "libsquiz", path = "../lto-squiz/libsquiz" }
+```
+
+Use `squiz_rust::parse_report(&bytes)` for an existing JSON report and `squiz_rust::raw_image_size(&bytes)` for raw CM. Run `cargo test --locked --manifest-path libsquiz/Cargo.toml` to test the crate.
+
+Configure CMake with `-DLIBSQUIZ_USE_RUST=ON` to use the crate from the desktop or CLI. With Cargo available, CMake builds the DLL (Windows MSVC x64) or shared object (native Linux), then links it through the versioned C ABI in `include/squiz/rust_ffi.h`. The existing C++ entry points remain available. The option defaults to off during the transition. Use separate build directories for configurations with and without Rust. With the installed Windows SDK, place the DLL beside the consuming application or on its search path.
+
+### Native prerequisites for Cargo consumers
+
+A Rust project that compiles the existing C++ validator during its Cargo build also needs CMake 3.24 or later, a C++17 compiler, Boost development headers, and the nlohmann/json CMake package at version 3.11 or later. Install these in the build container before running `cargo test`. On Fedora 44:
+
+```sh
+dnf install -y gcc-c++ cmake make ninja-build boost-devel json-devel
+cargo test
+```
+
+Fedora calls the nlohmann/json development RPM `json-devel`. For dependencies installed outside the system paths, pass their installation prefix in `CMAKE_PREFIX_PATH` through the native build. CMake needs the package configuration for nlohmann/json as well as the headers.
+
+### Standalone C++ SDK
+
 Install Boost development headers and nlohmann/json using vcpkg or your Linux distribution, then:
 
 ```sh
